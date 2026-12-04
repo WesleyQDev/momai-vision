@@ -33,6 +33,7 @@ import {
 
 export { withBoxesImageTemplate } from './monitoring-format'
 import { createParserWorker, type ParserWorker } from './vision/parser-worker'
+import { mergeCameraList } from './vision/camera-list'
 import { AlertCanvasOverlay } from './panel'
 import { useI18n } from './hooks/useI18n'
 import { extractJpegFrame, indexOfSeq } from './vision/mjpeg-parse'
@@ -5401,7 +5402,7 @@ function ExpandedCameraModal({
     const base = (window as any).api?.getApiBaseUrl?.() || 'http://127.0.0.1:8000'
     const token = (window as any).api?.getSessionToken?.() || ''
     return `${base}/media/camera/stream/${encodeURIComponent(deviceId)}?ext=${EXT_ID}&token=${encodeURIComponent(token)}`
-  }, [camera])
+  }, [camera?.id])
 
   // Pump detection frames for expanded camera. PERFORMANCE: reusa o último
   // frame (bytes) do preview (lastFrameRef) em vez de baixar outro do
@@ -5514,7 +5515,7 @@ function ExpandedCameraModal({
       clearTimeout(t0)
       clearInterval(timer)
     }
-  }, [camera, isPaused, onDetections])
+  }, [camera?.id, camera?.source, isPaused, onDetections])
 
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const isWebcam = Boolean(camera?.source === 'webcam' || camera?.id.startsWith('webcam:'))
@@ -5753,7 +5754,7 @@ function ExpandedCameraModal({
       ac.abort()
       ro?.disconnect()
     }
-  }, [camera, isPaused, streamUrl])
+  }, [camera?.id, camera?.source, isPaused, streamUrl])
 
   useEffect(() => {
     if (!camera) return
@@ -8025,7 +8026,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
         if (Array.isArray(camRes?.availableWebcams)) {
           setAvailableWebcams(applyCameraNameAliases(camRes.availableWebcams))
         }
-        setCameras(fetchedCams)
+        setCameras((prev) => mergeCameraList(prev, fetchedCams))
         if (typeof localStorage !== 'undefined') {
           localStorage.setItem(`${EXT_ID}:cameras`, JSON.stringify(fetchedCams))
         }

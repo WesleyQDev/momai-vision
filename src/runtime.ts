@@ -1141,7 +1141,10 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
       codec: resolveRtspCodec(camera.codec),
       economyMode: resolveEconomyMode(camera.economyMode),
       profile: resolveRtspStreamProfile({
-        subscribers: null,
+        // Start in standby/monitor when economyMode is on so boot doesn't open
+        // a 'live' FFmpeg stream only to tear it down on the first host ACK.
+        // If a viewer is already subscribed, the first frame ACK promotes to 'live'.
+        subscribers: 0,
         hasActiveMonitor: getActiveMonitorsForCamera(camera.id).length > 0,
         economyMode: resolveEconomyMode(camera.economyMode)
       }),
