@@ -539,7 +539,14 @@
           },
           "actions": {
             "type": "array",
-            "description": "Acoes a anexar ao monitor"
+            "description": "Acoes a anexar ao monitor",
+            "items": {
+              "type": "object",
+              "properties": {
+                "action_id": { "type": "string" },
+                "params": { "type": "object" }
+              }
+            }
           }
         },
         "required": [
@@ -636,7 +643,18 @@
           },
           "boxes": {
             "type": "array",
-            "description": "Caixas de deteccao a desenhar"
+            "description": "Caixas de deteccao a desenhar",
+            "items": {
+              "type": "object",
+              "properties": {
+                "className": { "type": "string" },
+                "confidence": { "type": "number" },
+                "x1": { "type": "number" },
+                "y1": { "type": "number" },
+                "x2": { "type": "number" },
+                "y2": { "type": "number" }
+              }
+            }
           },
           "includeBoxes": {
             "type": "boolean",
