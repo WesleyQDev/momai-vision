@@ -65,7 +65,7 @@ describe('AddCameraModal — Clean full-canvas desktop layout', () => {
   it('uses a desktop close (X) button, flush underline source tabs, and a docked review tray that appears when staging cameras', async () => {
     const onClose = vi.fn()
 
-    render(
+    const { container } = render(
       <AddCameraModal
         isOpen={true}
         isActive={true}
@@ -76,6 +76,9 @@ describe('AddCameraModal — Clean full-canvas desktop layout', () => {
         sendCommand={vi.fn().mockResolvedValue({ ok: true, cameras: [] })}
       />
     )
+
+    // Flat workbench on Webcam tab — never wrap inside card-in-card `.mv-panel` containers
+    expect(container.querySelector('.mv-panel')).toBeNull()
 
     // No mobile back button
     expect(screen.queryByRole('button', { name: 'Voltar' })).toBeNull()
@@ -122,6 +125,9 @@ describe('AddCameraModal — Clean full-canvas desktop layout', () => {
     )
 
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+
+    // Flat workbench on IP tab — never wrap inside card-in-card `.mv-panel` containers
+    expect(container.querySelector('.mv-panel')).toBeNull()
 
     const urlInput = screen.getByLabelText(/Endereço \/ URL da câmera/i) as HTMLInputElement
     expect(urlInput.className).toContain('mv-input')

@@ -59,7 +59,7 @@ const EDIT_MODAL_CSS = `
   container-type: inline-size;
 }
 .mv-edit-inner {
-  width: min(760px, 100%);
+  width: min(780px, 100%);
   margin: 0 auto;
   padding-left: 1.5rem;
   padding-right: 1.5rem;
@@ -67,18 +67,11 @@ const EDIT_MODAL_CSS = `
 .mv-form-body {
   container-type: inline-size;
 }
-.mv-panel {
-  background-color: rgb(var(--bg-card));
-  border: 1px solid rgb(var(--border) / 0.75);
-  border-radius: 12px;
-  padding: 0.95rem 1.05rem;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
-}
 .mv-input {
   width: 100%;
-  height: 36px;
+  height: 34px;
   background-color: rgb(var(--bg-card));
-  border: 1px solid rgb(var(--border) / 0.85);
+  border: 1px solid rgb(var(--border) / 0.78);
   border-radius: 8px;
   padding: 0 0.75rem;
   font-size: 12.5px;
@@ -140,11 +133,11 @@ const EDIT_MODAL_CSS = `
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
-  height: 36px;
+  height: 34px;
   padding: 3px;
   border-radius: 9px;
   background-color: rgb(var(--bg-input));
-  border: 1px solid rgb(var(--border) / 0.75);
+  border: 0;
 }
 .mv-seg-item {
   display: flex;
@@ -158,7 +151,7 @@ const EDIT_MODAL_CSS = `
 .mv-seg-item-active {
   background-color: rgb(var(--bg-card));
   color: rgb(var(--text-primary));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(var(--border) / 0.6);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 .mv-seg-item:has(input:focus-visible) {
   box-shadow: 0 0 0 2px rgb(var(--accent) / 0.4);
@@ -181,10 +174,10 @@ const EDIT_MODAL_CSS = `
   width: 18px;
   height: 18px;
   border-radius: 9999px;
-  border: 1px solid rgb(var(--border) / 0.85);
-  background-color: rgb(var(--bg-input) / 0.65);
-  color: rgb(var(--text-muted));
-  font-size: 10px;
+  border: 0;
+  background-color: transparent;
+  color: rgb(var(--text-muted) / 0.75);
+  font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
   display: inline-flex;
@@ -192,14 +185,13 @@ const EDIT_MODAL_CSS = `
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
-  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 .mv-help-btn:hover {
-  border-color: rgb(var(--text-muted) / 0.55);
+  background-color: rgb(var(--bg-input));
   color: rgb(var(--text-primary));
 }
 .mv-help-btn-active {
-  border-color: rgb(var(--accent) / 0.7);
   background-color: rgb(var(--accent) / 0.14);
   color: rgb(var(--text-primary));
 }
@@ -425,7 +417,7 @@ export default function EditCameraModal({
       >
         {/* Clean Full-Canvas Desktop Header */}
         <header className="border-b border-border/30 bg-bg shrink-0">
-          <div className="mv-edit-inner flex items-center justify-between gap-4 py-4">
+          <div className="mv-edit-inner flex items-center justify-between gap-4 py-3.5">
             <h2 id="vision-edit-camera-title" className="text-base font-semibold text-text tracking-tight truncate">
               {t('cameras.edit')}
             </h2>
@@ -452,31 +444,13 @@ export default function EditCameraModal({
         </header>
 
         <div className="mv-form-body flex-1 overflow-y-auto custom-scrollbar min-h-0">
-          <div className="mv-edit-inner py-5 space-y-3.5">
+          <div className="mv-edit-inner py-3.5 space-y-3.5">
             {isIp ? (
-              <div className="mv-panel space-y-2.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <svg
-                      className="w-3.5 h-3.5 text-text-muted shrink-0"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.9"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                    >
-                      <circle cx="12" cy="12" r="2" />
-                      <path d="M16.24 7.76a6 6 0 0 1 0 8.49" />
-                      <path d="M7.76 16.24a6 6 0 0 1 0-8.49" />
-                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-                      <path d="M4.93 19.07a10 10 0 0 1 0-14.14" />
-                    </svg>
-                    <label className="text-xs font-semibold text-text">
-                      {t('cameras.addModal.networkCamerasAvailable')}
-                    </label>
-                  </div>
+                  <label className="text-xs font-semibold text-text">
+                    {t('cameras.addModal.networkCamerasAvailable')}
+                  </label>
                   <button
                     type="button"
                     disabled={isDiscovering}
@@ -569,99 +543,35 @@ export default function EditCameraModal({
               </div>
             ) : null}
 
-            <div className="mv-panel space-y-4">
-              {isIp ? (
-                <div className="space-y-3">
-                  <div>
-                    <label htmlFor="vision-edit-url" className="block text-[11px] font-medium text-text-muted mb-1">
-                      {t('cameras.addModal.urlLabel')}
-                    </label>
-                    <input
-                      id="vision-edit-url"
-                      value={url}
-                      onChange={(e) => {
-                        const val = e.target.value
-                        if (val.includes('@')) {
-                          const parsed = parseCameraAuth(val)
-                          setUrl(parsed.cleanUrl)
-                          if (parsed.username) setUsername(parsed.username)
-                          if (parsed.password) setPassword(parsed.password)
-                        } else {
-                          setUrl(val)
-                        }
-                        if (selectedDiscoveredUrl && val !== selectedDiscoveredUrl) {
-                          setSelectedDiscoveredUrl('')
-                        }
-                      }}
-                      placeholder={t('cameras.addModal.urlPlaceholder')}
-                      className={`mv-input ${url ? 'mv-input-mono' : ''}`}
-                    />
-                  </div>
-
-                  <div className="mv-field-row-3">
-                    <div>
-                      <label htmlFor="vision-edit-name" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.nameLabel')}
-                      </label>
-                      <input
-                        id="vision-edit-name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder={t('cameras.addModal.namePlaceholder')}
-                        className="mv-input"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="vision-edit-username" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.usernameLabel')}
-                      </label>
-                      <input
-                        id="vision-edit-username"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder={t('cameras.addModal.usernamePlaceholder')}
-                        className="mv-input"
-                      />
-                    </div>
-
-                    <div>
-                      <label htmlFor="vision-edit-password" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.passwordLabel')}
-                      </label>
-                      <div className="relative">
-                        <input
-                          id="vision-edit-password"
-                          type={showPassword ? 'text' : 'password'}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder={t('cameras.addModal.passwordPlaceholder')}
-                          className="mv-input mv-input-pass"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={t(showPassword ? 'cameras.addModal.hidePassword' : 'cameras.addModal.showPassword')}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text p-1 text-xs cursor-pointer"
-                        >
-                          {showPassword ? (
-                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                              <line x1="1" y1="1" x2="23" y2="23" />
-                            </svg>
-                          ) : (
-                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                              <circle cx="12" cy="12" r="3" />
-                            </svg>
-                          )}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
+            {isIp ? (
+              <div className="space-y-2.5">
+                <div>
+                  <label htmlFor="vision-edit-url" className="block text-[11px] font-medium text-text-muted mb-1">
+                    {t('cameras.addModal.urlLabel')}
+                  </label>
+                  <input
+                    id="vision-edit-url"
+                    value={url}
+                    onChange={(e) => {
+                      const val = e.target.value
+                      if (val.includes('@')) {
+                        const parsed = parseCameraAuth(val)
+                        setUrl(parsed.cleanUrl)
+                        if (parsed.username) setUsername(parsed.username)
+                        if (parsed.password) setPassword(parsed.password)
+                      } else {
+                        setUrl(val)
+                      }
+                      if (selectedDiscoveredUrl && val !== selectedDiscoveredUrl) {
+                        setSelectedDiscoveredUrl('')
+                      }
+                    }}
+                    placeholder={t('cameras.addModal.urlPlaceholder')}
+                    className={`mv-input ${url ? 'mv-input-mono' : ''}`}
+                  />
                 </div>
-              ) : (
-                <div className="space-y-3">
+
+                <div className="mv-field-row-3">
                   <div>
                     <label htmlFor="vision-edit-name" className="block text-[11px] font-medium text-text-muted mb-1">
                       {t('cameras.addModal.nameLabel')}
@@ -674,188 +584,250 @@ export default function EditCameraModal({
                       className="mv-input"
                     />
                   </div>
+
                   <div>
-                    <label htmlFor="vision-edit-url" className="block text-[11px] font-medium text-text-muted mb-1">
-                      {t('cameras.addModal.urlLabel')}
+                    <label htmlFor="vision-edit-username" className="block text-[11px] font-medium text-text-muted mb-1">
+                      {t('cameras.addModal.usernameLabel')}
                     </label>
                     <input
-                      id="vision-edit-url"
-                      value={url}
-                      disabled
-                      placeholder={t('cameras.addModal.urlPlaceholder')}
-                      className={`mv-input ${url ? 'mv-input-mono' : ''}`}
+                      id="vision-edit-username"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder={t('cameras.addModal.usernamePlaceholder')}
+                      className="mv-input"
                     />
-                    <p className="text-[11px] text-text-muted mt-1.5">{t('cameras.optWebcam')}</p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="vision-edit-password" className="block text-[11px] font-medium text-text-muted mb-1">
+                      {t('cameras.addModal.passwordLabel')}
+                    </label>
+                    <div className="relative">
+                      <input
+                        id="vision-edit-password"
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={t('cameras.addModal.passwordPlaceholder')}
+                        className="mv-input mv-input-pass"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={t(showPassword ? 'cameras.addModal.hidePassword' : 'cameras.addModal.showPassword')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-text-muted hover:text-text p-1 text-xs cursor-pointer"
+                      >
+                        {showPassword ? (
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                            <line x1="1" y1="1" x2="23" y2="23" />
+                          </svg>
+                        ) : (
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                            <circle cx="12" cy="12" r="3" />
+                          </svg>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
-              )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="vision-edit-name" className="block text-[11px] font-medium text-text-muted mb-1">
+                    {t('cameras.addModal.nameLabel')}
+                  </label>
+                  <input
+                    id="vision-edit-name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder={t('cameras.addModal.namePlaceholder')}
+                    className="mv-input"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="vision-edit-url" className="block text-[11px] font-medium text-text-muted mb-1">
+                    {t('cameras.addModal.urlLabel')}
+                  </label>
+                  <input
+                    id="vision-edit-url"
+                    value={url}
+                    disabled
+                    placeholder={t('cameras.addModal.urlPlaceholder')}
+                    className={`mv-input ${url ? 'mv-input-mono' : ''}`}
+                  />
+                  <p className="text-[11px] text-text-muted mt-1.5">{t('cameras.optWebcam')}</p>
+                </div>
+              </div>
+            )}
 
-              {isIp ? (
-                <div className="pt-4 border-t border-border/30 space-y-3">
-                  <div className="mv-edit-opts-3 items-end">
-                    <div>
-                      <span id="vision-edit-transport-label" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.transportLabel')}
-                      </span>
-                      <div role="radiogroup" aria-labelledby="vision-edit-transport-label" className="mv-seg-group">
-                        {(['udp', 'tcp'] as const).map((mode) => {
-                          const selected = transport === mode
-                          return (
-                            <div key={mode} className={`mv-seg-item ${selected ? 'mv-seg-item-active' : ''}`}>
-                              <label className="mv-seg-label">
-                                <input
-                                  type="radio"
-                                  name="vision-edit-transport"
-                                  value={mode}
-                                  checked={selected}
-                                  onChange={() => setTransport(mode)}
-                                  className="mv-sr-only"
-                                />
-                                <span>
-                                  {t(mode === 'tcp' ? 'cameras.addModal.transportTcp' : 'cameras.addModal.transportUdp')}
-                                </span>
-                              </label>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <label htmlFor="vision-edit-preview-width" className="text-[11px] font-medium text-text-muted truncate">
-                          {t('cameras.addModal.previewWidthLabel')}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleHelp('previewWidth')}
-                          aria-label={t('cameras.addModal.previewWidthHelp')}
-                          aria-expanded={helpTopic === 'previewWidth'}
-                          className={`mv-help-btn ${helpTopic === 'previewWidth' ? 'mv-help-btn-active' : ''}`}
-                        >
-                          ?
-                        </button>
-                      </div>
-                      <div className="mv-select-wrap">
-                        <select
-                          id="vision-edit-preview-width"
-                          value={previewWidth}
-                          onChange={(e) => setPreviewWidth(resolvePreviewWidth(Number(e.target.value)))}
-                          className="mv-input mv-select"
-                        >
-                          {PREVIEW_WIDTH_OPTIONS.map((width) => (
-                            <option key={width} value={width}>
-                              {t(`cameras.addModal.previewWidth${width}`)}
-                            </option>
-                          ))}
-                        </select>
-                        <svg
-                          aria-hidden="true"
-                          className="mv-select-chevron w-3.5 h-3.5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                        >
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <label htmlFor="vision-edit-codec" className="text-[11px] font-medium text-text-muted truncate">
-                          {t('cameras.addModal.codecLabel')}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleHelp('codec')}
-                          aria-label={t('cameras.addModal.codecHelp')}
-                          aria-expanded={helpTopic === 'codec'}
-                          className={`mv-help-btn ${helpTopic === 'codec' ? 'mv-help-btn-active' : ''}`}
-                        >
-                          ?
-                        </button>
-                      </div>
-                      <div className="mv-select-wrap">
-                        <select
-                          id="vision-edit-codec"
-                          value={codec}
-                          onChange={(e) => setCodec(resolveRtspCodec(e.target.value))}
-                          className="mv-input mv-select"
-                        >
-                          <option value="h264">{t('cameras.addModal.codecH264')}</option>
-                          <option value="h265">{t('cameras.addModal.codecH265')}</option>
-                        </select>
-                        <svg
-                          aria-hidden="true"
-                          className="mv-select-chevron w-3.5 h-3.5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                        >
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </div>
+            {isIp ? (
+              <div className="space-y-2.5">
+                <div className="mv-edit-opts-3 items-end">
+                  <div>
+                    <span id="vision-edit-transport-label" className="block text-[11px] font-medium text-text-muted mb-1">
+                      {t('cameras.addModal.transportLabel')}
+                    </span>
+                    <div role="radiogroup" aria-labelledby="vision-edit-transport-label" className="mv-seg-group">
+                      {(['udp', 'tcp'] as const).map((mode) => {
+                        const selected = transport === mode
+                        return (
+                          <div key={mode} className={`mv-seg-item ${selected ? 'mv-seg-item-active' : ''}`}>
+                            <label className="mv-seg-label">
+                              <input
+                                type="radio"
+                                name="vision-edit-transport"
+                                value={mode}
+                                checked={selected}
+                                onChange={() => setTransport(mode)}
+                                className="mv-sr-only"
+                              />
+                              <span>
+                                {t(mode === 'tcp' ? 'cameras.addModal.transportTcp' : 'cameras.addModal.transportUdp')}
+                              </span>
+                            </label>
+                          </div>
+                        )
+                      })}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-border/25">
-                    <div className="flex items-center gap-2">
-                      <button
-                        id="vision-edit-economy"
-                        type="button"
-                        role="switch"
-                        aria-checked={economyMode}
-                        onClick={() => setEconomyMode((v) => !v)}
-                        style={{
-                          backgroundColor: economyMode ? 'rgb(var(--accent))' : 'var(--color-border)'
-                        }}
-                        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
-                      >
-                        <span
-                          style={{
-                            backgroundColor: 'var(--color-bg-main)',
-                            transform: economyMode ? 'translateX(18px)' : 'translateX(2px)',
-                            transition: 'transform 150ms ease'
-                          }}
-                          className="inline-block h-3.5 w-3.5 rounded-full shadow-sm"
-                        />
-                      </button>
-                      <label htmlFor="vision-edit-economy" className="text-xs font-medium text-text cursor-pointer select-none">
-                        {t('cameras.addModal.economyModeLabel')}
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label htmlFor="vision-edit-preview-width" className="text-[11px] font-medium text-text-muted truncate">
+                        {t('cameras.addModal.previewWidthLabel')}
                       </label>
                       <button
                         type="button"
-                        onClick={() => toggleHelp('economy')}
-                        aria-label={t('cameras.addModal.economyModeLabel')}
-                        aria-expanded={helpTopic === 'economy'}
-                        className={`mv-help-btn ${helpTopic === 'economy' ? 'mv-help-btn-active' : ''}`}
+                        onClick={() => toggleHelp('previewWidth')}
+                        aria-label={t('cameras.addModal.previewWidthHelp')}
+                        aria-expanded={helpTopic === 'previewWidth'}
+                        className={`mv-help-btn ${helpTopic === 'previewWidth' ? 'mv-help-btn-active' : ''}`}
                       >
                         ?
                       </button>
                     </div>
+                    <div className="mv-select-wrap">
+                      <select
+                        id="vision-edit-preview-width"
+                        value={previewWidth}
+                        onChange={(e) => setPreviewWidth(resolvePreviewWidth(Number(e.target.value)))}
+                        className="mv-input mv-select"
+                      >
+                        {PREVIEW_WIDTH_OPTIONS.map((width) => (
+                          <option key={width} value={width}>
+                            {t(`cameras.addModal.previewWidth${width}`)}
+                          </option>
+                        ))}
+                      </select>
+                      <svg
+                        aria-hidden="true"
+                        className="mv-select-chevron w-3.5 h-3.5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                      >
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
+                    </div>
                   </div>
 
-                  {helpText ? (
-                    <p
-                      role="status"
-                      style={{
-                        backgroundColor: 'rgb(var(--bg-input) / 0.65)',
-                        borderLeft: '2px solid rgb(var(--accent) / 0.65)'
-                      }}
-                      className="rounded-r-lg px-3 py-2 text-[11px] leading-relaxed text-text-muted"
-                    >
-                      {helpText}
-                    </p>
-                  ) : null}
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label htmlFor="vision-edit-codec" className="text-[11px] font-medium text-text-muted truncate">
+                        {t('cameras.addModal.codecLabel')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => toggleHelp('codec')}
+                        aria-label={t('cameras.addModal.codecHelp')}
+                        aria-expanded={helpTopic === 'codec'}
+                        className={`mv-help-btn ${helpTopic === 'codec' ? 'mv-help-btn-active' : ''}`}
+                      >
+                        ?
+                      </button>
+                    </div>
+                    <div className="mv-select-wrap">
+                      <select
+                        id="vision-edit-codec"
+                        value={codec}
+                        onChange={(e) => setCodec(resolveRtspCodec(e.target.value))}
+                        className="mv-input mv-select"
+                      >
+                        <option value="h264">{t('cameras.addModal.codecH264')}</option>
+                        <option value="h265">{t('cameras.addModal.codecH265')}</option>
+                      </select>
+                      <svg
+                        aria-hidden="true"
+                        className="mv-select-chevron w-3.5 h-3.5"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                      >
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
+                    </div>
+                  </div>
                 </div>
-              ) : null}
-            </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+                  <div className="flex items-center gap-2">
+                    <button
+                      id="vision-edit-economy"
+                      type="button"
+                      role="switch"
+                      aria-checked={economyMode}
+                      onClick={() => setEconomyMode((v) => !v)}
+                      style={{
+                        backgroundColor: economyMode ? 'rgb(var(--accent))' : 'var(--color-border)'
+                      }}
+                      className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                    >
+                      <span
+                        style={{
+                          backgroundColor: 'var(--color-bg-main)',
+                          transform: economyMode ? 'translateX(18px)' : 'translateX(2px)',
+                          transition: 'transform 150ms ease'
+                        }}
+                        className="inline-block h-3.5 w-3.5 rounded-full shadow-sm"
+                      />
+                    </button>
+                    <label htmlFor="vision-edit-economy" className="text-xs font-medium text-text cursor-pointer select-none">
+                      {t('cameras.addModal.economyModeLabel')}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => toggleHelp('economy')}
+                      aria-label={t('cameras.addModal.economyModeLabel')}
+                      aria-expanded={helpTopic === 'economy'}
+                      className={`mv-help-btn ${helpTopic === 'economy' ? 'mv-help-btn-active' : ''}`}
+                    >
+                      ?
+                    </button>
+                  </div>
+                </div>
+
+                {helpText ? (
+                  <p
+                    role="status"
+                    style={{
+                      backgroundColor: 'rgb(var(--bg-input) / 0.65)',
+                      borderLeft: '2px solid rgb(var(--accent) / 0.65)'
+                    }}
+                    className="rounded-r-lg px-3 py-2 text-[11px] leading-relaxed text-text-muted"
+                  >
+                    {helpText}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
 
             {isIp ? (
-              <div className="space-y-2 pt-0.5">
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
@@ -904,7 +876,7 @@ export default function EditCameraModal({
         </div>
 
         <footer className="shrink-0 border-t border-border/30 bg-bg">
-          <div className="mv-edit-inner py-3.5 flex flex-col gap-2">
+          <div className="mv-edit-inner py-2.5 flex flex-col gap-2">
             {modalError ? (
               <p
                 role="alert"
