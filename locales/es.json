@@ -161,7 +161,15 @@
       "clearCacheBtn": "Limpiar Caché y Conexiones",
       "clearCacheLoading": "Limpiando...",
       "clearCacheSuccess": "¡Conexiones y caché liberados con éxito!",
-      "clearCacheHelp": "Cierra procesos bloqueados en Windows y libera las conexiones RTSP de la cámara sin tener que reiniciar."
+      "clearCacheHelp": "Cierra procesos bloqueados en Windows y libera las conexiones RTSP de la cámara sin tener que reiniciar.",
+      "subtitle": "Conecte cámaras web USB o cámaras IP en su red local.",
+      "sourcesHeading": "Fuentes",
+      "queueEmpty": "Ninguna cámara en cola. Seleccione al lado para agregar en lote.",
+      "webcamSectionDesc": "Elija una cámara web conectada al equipo. Puede seleccionar varias antes de confirmar.",
+      "webcamAvailableCount": "{available} disponible(s) · {active} en la cuadrícula",
+      "connectionSection": "Conexión y credenciales",
+      "streamSection": "Opciones de video y transporte",
+      "readyOnConfirm": "Lista para agregar al confirmar"
     },
     "printSaved": "¡Captura guardada!",
     "capturing": "Capturando...",
@@ -352,7 +360,23 @@
       "durationMs": "Duración (ms)"
     },
     "resume": "Reanudar",
-    "pausedHeader": "Pausados ({count})"
+    "pausedHeader": "Pausados ({count})",
+    "activeCountOne": "{count} activo",
+    "activeCountOther": "{count} activos",
+    "pausedCountOne": "{count} pausado",
+    "pausedCountOther": "{count} pausados",
+    "filterAll": "Todos",
+    "filterActive": "Activos",
+    "filterPaused": "Pausados",
+    "pauseAll": "Pausar todos",
+    "resumeAll": "Reanudar todos",
+    "actionsCountOne": "{count} acción",
+    "actionsCountOther": "{count} acciones",
+    "confirmDeleteShort": "¿Eliminar?",
+    "emptyActiveFilter": "Ningún monitoreo activo en este momento.",
+    "emptyPausedFilter": "Ningún monitoreo pausado.",
+    "automationBadge": "Automatización",
+    "activeSectionLabel": "Activos ({count})"
   },
   "alerts": {
     "title": "Historial de Alertas",

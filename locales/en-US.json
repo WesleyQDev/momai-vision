@@ -161,7 +161,15 @@
       "clearCacheBtn": "Clear Cache & Connections",
       "clearCacheLoading": "Clearing...",
       "clearCacheSuccess": "Connections and cache cleared successfully!",
-      "clearCacheHelp": "Kills stuck Windows processes and releases camera RTSP sessions without having to restart the camera."
+      "clearCacheHelp": "Kills stuck Windows processes and releases camera RTSP sessions without having to restart the camera.",
+      "subtitle": "Connect USB webcams or IP cameras on your local network.",
+      "sourcesHeading": "Sources",
+      "queueEmpty": "No cameras queued yet. Pick cameras on the right to add in one step.",
+      "webcamSectionDesc": "Pick a webcam plugged into this computer. You can queue several before confirming.",
+      "webcamAvailableCount": "{available} available · {active} on grid",
+      "connectionSection": "Connection & credentials",
+      "streamSection": "Stream & video options",
+      "readyOnConfirm": "Ready to add on confirm"
     },
     "printSaved": "Snapshot saved!",
     "capturing": "Capturing...",
@@ -352,7 +360,23 @@
       "durationMs": "Duration (ms)"
     },
     "resume": "Resume",
-    "pausedHeader": "Paused ({count})"
+    "pausedHeader": "Paused ({count})",
+    "activeCountOne": "{count} active",
+    "activeCountOther": "{count} active",
+    "pausedCountOne": "{count} paused",
+    "pausedCountOther": "{count} paused",
+    "filterAll": "All",
+    "filterActive": "Active",
+    "filterPaused": "Paused",
+    "pauseAll": "Pause all",
+    "resumeAll": "Resume all",
+    "actionsCountOne": "{count} action",
+    "actionsCountOther": "{count} actions",
+    "confirmDeleteShort": "Delete?",
+    "emptyActiveFilter": "No active monitors right now.",
+    "emptyPausedFilter": "No paused monitors.",
+    "automationBadge": "Automation",
+    "activeSectionLabel": "Active ({count})"
   },
   "alerts": {
     "title": "Alert History",

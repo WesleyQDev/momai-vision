@@ -50,10 +50,29 @@ describe('EditCameraModal — preview width and codec', () => {
     )
   })
 
-  it('renders full-screen layout when window is not maximized', () => {
-    render(<EditCameraModal target={IP_TARGET} onClose={() => {}} onSave={vi.fn()} />)
-    const dialog = screen.getByRole('dialog')
-    expect(dialog.className).toContain('w-full h-full max-w-none max-h-none rounded-none border-0')
+  it('renders a framed centered desktop dialog with close button and semantic tokens', () => {
+    const root = document.createElement('div')
+    root.id = 'momai-extension-overlay-root'
+    document.body.appendChild(root)
+
+    try {
+      render(<EditCameraModal target={IP_TARGET} onClose={() => {}} onSave={vi.fn()} />)
+      const dialog = screen.getByRole('dialog')
+      expect(dialog.className).toContain('rounded-xl')
+      expect(dialog.className).toContain('border')
+      expect(dialog.className).not.toContain('rounded-none')
+      expect(dialog.className).not.toContain('border-0')
+      expect(screen.queryByRole('button', { name: /Voltar|Back/i })).toBeNull()
+      expect(screen.getByRole('button', { name: /Fechar|Close/i })).toBeTruthy()
+
+      expect(root.contains(dialog)).toBe(true)
+      const backdrop = root.firstElementChild as HTMLElement
+      expect(backdrop.className).toMatch(/\babsolute\b/)
+      expect(backdrop.className).not.toMatch(/\bfixed\b/)
+      expect(root.innerHTML).not.toMatch(/bg-emerald-|text-emerald-|border-emerald-|bg-black|text-red-|text-amber-/)
+    } finally {
+      root.remove()
+    }
   })
 
   it('defaults economy mode to active, moves knob on toggle, saves false, and toggles help balloon', async () => {

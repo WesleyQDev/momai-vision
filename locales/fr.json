@@ -161,7 +161,15 @@
       "clearCacheBtn": "Vider le Cache et Connexions",
       "clearCacheLoading": "Nettoyage...",
       "clearCacheSuccess": "Connexions et cache libérés avec succès !",
-      "clearCacheHelp": "Termine les processus bloqués sous Windows et libère les sessions RTSP sans redémarrer la caméra."
+      "clearCacheHelp": "Termine les processus bloqués sous Windows et libère les sessions RTSP sans redémarrer la caméra.",
+      "subtitle": "Connectez des webcams USB ou des caméras IP sur votre réseau local.",
+      "sourcesHeading": "Sources",
+      "queueEmpty": "Aucune caméra en file. Sélectionnez à droite pour ajouter en lot.",
+      "webcamSectionDesc": "Choisissez une webcam branchée sur cet ordinateur. Vous pouvez en sélectionner plusieurs avant de confirmer.",
+      "webcamAvailableCount": "{available} disponible(s) · {active} dans la grille",
+      "connectionSection": "Connexion et identifiants",
+      "streamSection": "Options vidéo et transport",
+      "readyOnConfirm": "Prête à ajouter lors de la confirmation"
     },
     "printSaved": "Photo enregistrée !",
     "capturing": "Capture en cours...",
@@ -352,7 +360,23 @@
       "durationMs": "Durée (ms)"
     },
     "resume": "Reprendre",
-    "pausedHeader": "En pause ({count})"
+    "pausedHeader": "En pause ({count})",
+    "activeCountOne": "{count} actif",
+    "activeCountOther": "{count} actifs",
+    "pausedCountOne": "{count} en pause",
+    "pausedCountOther": "{count} en pause",
+    "filterAll": "Tous",
+    "filterActive": "Actifs",
+    "filterPaused": "En pause",
+    "pauseAll": "Tout mettre en pause",
+    "resumeAll": "Tout reprendre",
+    "actionsCountOne": "{count} action",
+    "actionsCountOther": "{count} actions",
+    "confirmDeleteShort": "Supprimer ?",
+    "emptyActiveFilter": "Aucune surveillance active pour le moment.",
+    "emptyPausedFilter": "Aucune surveillance en pause.",
+    "automationBadge": "Automatisation",
+    "activeSectionLabel": "Actifs ({count})"
   },
   "alerts": {
     "title": "Historique des alertes",
