@@ -91,13 +91,15 @@ export function CustomSelect<T extends string = string>({
       <button
         type="button"
         onClick={() => (open ? close() : openWithPosition())}
-        className={`w-full flex items-center justify-between gap-2 rounded-lg border border-border/50 bg-input text-text hover:bg-card hover:border-border transition-colors font-medium select-none shadow-sm cursor-pointer ${
+        className={`w-full flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-card text-text hover:border-border transition-colors select-none shadow-sm cursor-pointer ${
           size === 'sm' ? 'px-3 py-2 text-xs' : 'px-3.5 py-2.5 text-xs'
         }`}
       >
         <span className="flex items-center gap-2 truncate">
           {selectedOption?.icon}
-          <span className="truncate">{selectedOption?.label || resolvedPlaceholder}</span>
+          <span className={`truncate ${selectedOption ? 'text-text font-medium' : 'text-text-muted font-normal'}`}>
+            {selectedOption?.label || resolvedPlaceholder}
+          </span>
         </span>
         <span className="flex items-center gap-1.5 shrink-0">
           {selectedOption?.badge && (
