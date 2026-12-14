@@ -816,8 +816,8 @@ export function AddCameraModal({
                   {activeTab === 'webcam' && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r"
-                      style={{ backgroundColor: 'rgb(var(--accent))' }}
+                      className="absolute left-0 top-1.5 bottom-1.5 rounded-r"
+                      style={{ width: '3px', backgroundColor: 'rgb(var(--accent))' }}
                     />
                   )}
                   <span className="flex items-center gap-2 min-w-0">
@@ -846,8 +846,8 @@ export function AddCameraModal({
                   {activeTab === 'ip' && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r"
-                      style={{ backgroundColor: 'rgb(var(--accent))' }}
+                      className="absolute left-0 top-1.5 bottom-1.5 rounded-r"
+                      style={{ width: '3px', backgroundColor: 'rgb(var(--accent))' }}
                     />
                   )}
                   <span className="flex items-center gap-2 min-w-0">
@@ -901,7 +901,7 @@ export function AddCameraModal({
                 </div>
               ) : (
                 <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                  <div className="flex-1 overflow-y-auto custom-scrollbar space-y-1.5 pr-0.5">
+                  <div className="flex-1 overflow-y-auto custom-scrollbar space-y-1.5 pr-1">
                     <ul className="space-y-1.5">
                       {pendingWebcamIds.map((id) => {
                         const cam = webcamCameras.find((c) => c.id === id)
@@ -1103,7 +1103,7 @@ export function AddCameraModal({
                         </svg>
                         <span>{t('cameras.addModal.noNetworkCamerasTitle')}</span>
                       </div>
-                      <ul className="space-y-1 text-[11px] leading-relaxed text-text-muted list-disc list-inside pl-0.5">
+                      <ul className="space-y-1 text-[11px] leading-relaxed text-text-muted list-disc pl-4">
                         <li>{t('cameras.addModal.noNetworkCamerasHintNvr')}</li>
                         <li>{t('cameras.addModal.noNetworkCamerasHintWifi')}</li>
                         <li>{t('cameras.addModal.noNetworkCamerasHintManual')}</li>
@@ -1128,7 +1128,7 @@ export function AddCameraModal({
                         value={ipName}
                         onChange={(e) => setIpName(e.target.value)}
                         placeholder={t('cameras.addModal.namePlaceholder')}
-                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder-text-muted/60 focus:outline-none focus:border-border transition-colors"
+                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-border transition-colors"
                       />
                     </div>
                     <div>
@@ -1198,7 +1198,7 @@ export function AddCameraModal({
                           }
                         }}
                         placeholder={t('cameras.addModal.urlPlaceholder')}
-                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder-text-muted/60 focus:outline-none focus:border-border transition-colors"
+                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-border transition-colors"
                       />
                     </div>
                   </div>
@@ -1213,7 +1213,7 @@ export function AddCameraModal({
                         value={ipUsername}
                         onChange={(e) => handleUsernameChange(e.target.value)}
                         placeholder={t('cameras.addModal.usernamePlaceholder')}
-                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder-text-muted/60 focus:outline-none focus:border-border transition-colors"
+                        className="w-full bg-input border border-border/50 rounded-lg px-3 py-2 text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-border transition-colors"
                       />
                     </div>
                     <div>
@@ -1233,7 +1233,7 @@ export function AddCameraModal({
                             }
                           }}
                           placeholder={t('cameras.addModal.passwordPlaceholder')}
-                          className="w-full bg-input border border-border/50 rounded-lg pl-3 pr-8 py-2 text-xs text-text placeholder-text-muted/60 focus:outline-none focus:border-border transition-colors"
+                          className="w-full bg-input border border-border/50 rounded-lg pl-3 pr-8 py-2 text-xs text-text placeholder:text-text-muted/60 focus:outline-none focus:border-border transition-colors"
                         />
                         <button
                           type="button"
@@ -1400,7 +1400,7 @@ export function AddCameraModal({
                           </option>
                         ))}
                       </select>
-                      <p className="text-[10.5px] text-text-muted mt-1 leading-snug">{t('cameras.addModal.previewWidthHelp')}</p>
+                      <p className="text-[11px] text-text-muted mt-1 leading-snug">{t('cameras.addModal.previewWidthHelp')}</p>
                     </div>
 
                     <div>
@@ -1417,7 +1417,7 @@ export function AddCameraModal({
                         <option value="h264">{t('cameras.addModal.codecH264')}</option>
                         <option value="h265">{t('cameras.addModal.codecH265')}</option>
                       </select>
-                      <p className="text-[10.5px] text-text-muted mt-1 leading-snug">{t('cameras.addModal.codecHelp')}</p>
+                      <p className="text-[11px] text-text-muted mt-1 leading-snug">{t('cameras.addModal.codecHelp')}</p>
                     </div>
                   </div>
 

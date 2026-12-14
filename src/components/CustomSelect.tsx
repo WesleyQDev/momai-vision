@@ -142,9 +142,10 @@ export function CustomSelect<T extends string = string>({
             left: pos.left,
             width: pos.width,
             maxHeight: pos.maxH,
+            zIndex: 110,
             backdropFilter: 'blur(12px)'
           }}
-          className="fixed z-[110] rounded-lg border border-border bg-card shadow-2xl overflow-y-auto py-1"
+          className="fixed z-[100] rounded-lg border border-border bg-card shadow-2xl overflow-y-auto py-1"
         >
           {options.map((opt) => {
             const isSelected = opt.value === value

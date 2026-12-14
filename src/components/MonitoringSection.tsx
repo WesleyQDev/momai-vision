@@ -28,6 +28,25 @@ const SECTION_CSS = `
 .mv-mon-card {
   position: relative;
   overflow: hidden;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.mv-mon-card-active {
+  background: rgb(var(--bg-card));
+  border: 1px solid rgb(var(--border) / 0.55);
+}
+.mv-mon-card-active:hover {
+  border-color: rgb(var(--border));
+}
+.mv-mon-card-paused {
+  background: rgb(var(--bg-input) / 0.35);
+  border: 1px dashed rgb(var(--border) / 0.55);
+}
+.mv-mon-card-paused:hover {
+  border-color: rgb(var(--border) / 0.85);
 }
 .mv-mon-rail {
   position: absolute;
@@ -35,6 +54,11 @@ const SECTION_CSS = `
   top: 0;
   bottom: 0;
   width: 3px;
+}
+@container (min-width: 520px) {
+  .mv-mon-card {
+    flex-wrap: nowrap;
+  }
 }
 @container (min-width: 820px) {
   .mv-mon-grid.mv-mon-grid-multi {
@@ -134,20 +158,8 @@ export function MonitoringSection({
         key={m.id}
         data-monitor-id={m.id}
         data-monitor-state={isPaused ? 'paused' : 'active'}
-        style={
-          isPaused
-            ? {
-                backgroundColor: 'rgb(var(--bg-input) / 0.35)',
-                borderColor: 'rgb(var(--border) / 0.55)',
-                borderStyle: 'dashed'
-              }
-            : {
-                borderColor: 'rgb(var(--border) / 0.55)',
-                borderStyle: 'solid'
-              }
-        }
-        className={`mv-mon-card rounded-xl border pl-4 pr-3.5 py-3 transition-colors flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
-          isPaused ? '' : 'bg-card hover:border-border'
+        className={`mv-mon-card rounded-xl pl-4 pr-4 py-3 transition-colors ${
+          isPaused ? 'mv-mon-card-paused' : 'mv-mon-card-active'
         }`}
       >
         <span
@@ -189,7 +201,7 @@ export function MonitoringSection({
                       color: 'rgb(var(--success))'
                     }
               }
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium border shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium border shrink-0 ${
                 isPaused ? 'bg-input border-border/50 text-text-muted' : ''
               }`}
             >
@@ -360,7 +372,7 @@ export function MonitoringSection({
   }
 
   return (
-    <section className="mv-mon-section mt-7">
+    <section className="mv-mon-section mt-6">
       <style>{SECTION_CSS}</style>
 
       {/* Top Watchdesk Header */}
