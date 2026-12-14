@@ -50,7 +50,7 @@ describe('EditCameraModal — preview width and codec', () => {
     )
   })
 
-  it('renders a framed centered desktop dialog with close button and semantic tokens', () => {
+  it('renders a clean full-canvas desktop view with close button and semantic tokens', () => {
     const root = document.createElement('div')
     root.id = 'momai-extension-overlay-root'
     document.body.appendChild(root)
@@ -58,17 +58,17 @@ describe('EditCameraModal — preview width and codec', () => {
     try {
       render(<EditCameraModal target={IP_TARGET} onClose={() => {}} onSave={vi.fn()} />)
       const dialog = screen.getByRole('dialog')
-      expect(dialog.className).toContain('rounded-xl')
-      expect(dialog.className).toContain('border')
-      expect(dialog.className).not.toContain('rounded-none')
-      expect(dialog.className).not.toContain('border-0')
+      expect(dialog.className).toContain('mv-editcam-canvas')
+      expect(dialog.className).toContain('bg-bg')
       expect(screen.queryByRole('button', { name: /Voltar|Back/i })).toBeNull()
       expect(screen.getByRole('button', { name: /Fechar|Close/i })).toBeTruthy()
 
       expect(root.contains(dialog)).toBe(true)
-      const backdrop = root.firstElementChild as HTMLElement
-      expect(backdrop.className).toMatch(/\babsolute\b/)
-      expect(backdrop.className).not.toMatch(/\bfixed\b/)
+      const canvasRoot = root.firstElementChild as HTMLElement
+      expect(canvasRoot.className).toContain('bg-bg')
+      expect(canvasRoot.className).toContain('inset-0')
+      expect(canvasRoot.className).toMatch(/\babsolute\b/)
+      expect(canvasRoot.className).not.toMatch(/\bfixed\b/)
       expect(root.innerHTML).not.toMatch(/bg-emerald-|text-emerald-|border-emerald-|bg-black|text-red-|text-amber-/)
     } finally {
       root.remove()

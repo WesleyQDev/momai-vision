@@ -33,8 +33,8 @@ afterEach(() => {
   delete (window as any).api
 })
 
-describe('AddCameraModal — Desktop Studio layout', () => {
-  it('renders a framed centered desktop dialog (not mobile fullscreen) even when window is not maximized', () => {
+describe('AddCameraModal — Clean full-canvas desktop layout', () => {
+  it('renders a clean full-canvas desktop view inside host overlayRoot (not a boxed modal or mobile strip)', () => {
     const root = mountOverlayRoot()
 
     render(
@@ -50,20 +50,19 @@ describe('AddCameraModal — Desktop Studio layout', () => {
     )
 
     const dialog = screen.getByRole('dialog')
-    expect(dialog.className).toContain('rounded-xl')
-    expect(dialog.className).toContain('border')
-    expect(dialog.className).not.toContain('rounded-none')
-    expect(dialog.className).not.toContain('border-0')
-    expect(dialog.className).not.toContain('max-w-none')
+    expect(dialog.className).toContain('mv-addcam-canvas')
+    expect(dialog.className).toContain('bg-bg')
 
-    // Portaled inside host overlay root with absolute positioning (never fixed)
+    // Portaled inside host overlay root filling the workspace canvas with absolute positioning (never fixed)
     expect(root.contains(dialog)).toBe(true)
-    const backdrop = root.firstElementChild as HTMLElement
-    expect(backdrop.className).toMatch(/\babsolute\b/)
-    expect(backdrop.className).not.toMatch(/\bfixed\b/)
+    const canvasRoot = root.firstElementChild as HTMLElement
+    expect(canvasRoot.className).toContain('bg-bg')
+    expect(canvasRoot.className).toContain('inset-0')
+    expect(canvasRoot.className).toMatch(/\babsolute\b/)
+    expect(canvasRoot.className).not.toMatch(/\bfixed\b/)
   })
 
-  it('uses a desktop close (X) button instead of a mobile back arrow and displays source rail + persistent queue', () => {
+  it('uses a desktop close (X) button, flush underline source tabs, and persistent review queue', () => {
     const onClose = vi.fn()
 
     render(
@@ -85,8 +84,10 @@ describe('AddCameraModal — Desktop Studio layout', () => {
     const closeBtn = screen.getByRole('button', { name: 'Fechar' })
     expect(closeBtn).toBeTruthy()
 
-    // Left rail sources + persistent queue visible simultaneously
+    // Flush underline tabs (no mobile pill styling) + persistent review queue visible simultaneously
     const tablist = screen.getByRole('tablist')
+    const tabs = within(tablist).getAllByRole('tab')
+    expect(tabs.every((tab) => !tab.className.includes('rounded-full'))).toBe(true)
     expect(within(tablist).getByRole('tab', { name: /Webcam USB/ })).toBeTruthy()
     expect(within(tablist).getByRole('tab', { name: /Câmeras IP/ })).toBeTruthy()
     expect(screen.getByText('Revisão')).toBeTruthy()
