@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { getSDK } from 'momai:sdk'
 import VisionPage from './page'
 
@@ -78,6 +78,29 @@ describe('VisionPage — Galeria de Prints', () => {
       expect(screen.getAllByText(/\bCaptura Print 9\b/).length).toBeGreaterThanOrEqual(1)
       expect(screen.getAllByText(/\bCaptura Print 12\b/).length).toBeGreaterThanOrEqual(1)
       expect(screen.queryAllByText(/\bCaptura Print 1\b/).length).toBe(0)
+    })
+  })
+
+  it('fecha o print ampliado ao clicar no X e opta por pointer-events-auto no overlayRoot', async () => {
+    setupServer([
+      {
+        id: 'snap-1',
+        ts: 1600000000000,
+        description: 'Foto do portão',
+        imageDataUri: 'data:image/jpeg;base64,fakeimg'
+      }
+    ])
+    render(<VisionPage />)
+    await screen.findByText('MomAI Vision')
+    await openGalleryTab()
+
+    fireEvent.click(await screen.findByText('Foto do portão'))
+    const modal = await screen.findByTestId('expanded-print-modal')
+    expect(modal.className).toContain('pointer-events-auto')
+
+    fireEvent.click(within(modal).getByTitle('Fechar'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('expanded-print-modal')).toBeNull()
     })
   })
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react'
 import { getSDK } from 'momai:sdk'
 import VisionPage from './page'
 
@@ -190,6 +190,30 @@ describe('VisionPage — Histórico de Alertas', () => {
       expect(screen.getByText(/Câmera Alerta 4/)).toBeTruthy()
       expect(screen.getByText(/Câmera Alerta 1/)).toBeTruthy()
       expect(screen.queryByText(/Câmera Alerta 12/)).toBeNull()
+    })
+  })
+
+  it('fecha o alerta ampliado ao clicar no X e opta por pointer-events-auto no overlayRoot', async () => {
+    setupServer([
+      {
+        ts: 1600000000000,
+        cameraName: 'Entrada Principal',
+        triggeredBy: 'person',
+        description: 'Pessoa detectada na entrada',
+        imageDataUri: 'data:image/jpeg;base64,alertpic'
+      }
+    ])
+    render(<VisionPage />)
+    await screen.findByText('MomAI Vision')
+    await openAlertsTab()
+
+    fireEvent.click(await screen.findByTitle(/Clique para ampliar/))
+    const modal = await screen.findByTestId('expanded-alert-modal')
+    expect(modal.className).toContain('pointer-events-auto')
+
+    fireEvent.click(within(modal).getByTitle('Fechar'))
+    await waitFor(() => {
+      expect(screen.queryByTestId('expanded-alert-modal')).toBeNull()
     })
   })
 

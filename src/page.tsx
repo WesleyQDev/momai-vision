@@ -4807,7 +4807,8 @@ function ExpandedPrintModal({
 
   const modalContent = (
     <div
-      className="absolute inset-0 z-50 bg-bg animate-fadeIn select-none"
+      data-testid="expanded-print-modal"
+      className="absolute inset-0 z-50 bg-bg animate-fadeIn select-none pointer-events-auto"
       onContextMenu={(e) => onContextMenu?.(e, snap)}
     >
       <div className="h-full flex flex-col">
@@ -4905,7 +4906,8 @@ function ExpandedAlertModal({
 
   const modalContent = (
     <div
-      className="absolute inset-0 z-50 bg-bg animate-fadeIn flex flex-col select-none"
+      data-testid="expanded-alert-modal"
+      className="absolute inset-0 z-50 bg-bg animate-fadeIn flex flex-col select-none pointer-events-auto"
       onContextMenu={(e) => onContextMenu?.(e, alert)}
     >
       <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-border/40 bg-card shrink-0">
