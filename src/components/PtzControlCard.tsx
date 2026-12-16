@@ -150,6 +150,16 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const isHoldingRef = useRef(false)
   const cardRef = useRef<HTMLDivElement>(null)
+  // Latest-ref para cameraId/sendCommand: o cleanup de unmount usa sempre a
+  // identidade mais recente sem re-executar quando o pai troca a funcao.
+  const cameraIdRef = useRef(cameraId)
+  const sendCommandRef = useRef(sendCommand)
+  cameraIdRef.current = cameraId
+  sendCommandRef.current = sendCommand
+  // Ultima ativacao ja tratada (ponteiro/teclado) por direcao: o click nativo
+  // que o navegador dispara apos pointerup/Enter/Espaco nao deve repetir o passo.
+  const lastHandledActivationRef = useRef<{ direction: PtzDirection; at: number } | null>(null)
+  const stepPendingRef = useRef(false)
 
   // Modo compacto responsivo para modo janela / telas menores
   const isCompact = compact || Boolean(initialPosition?.compact)
@@ -327,10 +337,11 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
     }
   }
 
-  // Preaquece o canal ONVIF PTZ no instante em que o card for aberto
+  // Preaquece o canal ONVIF PTZ no instante em que o card for aberto (montagem
+  // ou troca de camera; nao na troca de identidade de sendCommand)
   useEffect(() => {
-    void sendCommand('control_ptz', { cameraId, action: 'warmup' }).catch(() => {})
-  }, [cameraId, sendCommand])
+    void sendCommandRef.current('control_ptz', { cameraId, action: 'warmup' }).catch(() => {})
+  }, [cameraId])
 
   const pressStartRef = useRef<number>(0)
   const isContinuousRef = useRef<boolean>(false)
@@ -354,6 +365,62 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
     }
   }, [])
 
+  // Passo curto por click/teclado (Enter/Espaco): move ja e agenda o stop
+  // apos ~450ms, o mesmo passo firme do tap rapido por ponteiro.
+  const runShortStep = useCallback(
+    (direction: PtzDirection) => {
+      clearAllTimers()
+      pressStartRef.current = Date.now()
+      isHoldingRef.current = false
+      isContinuousRef.current = false
+      stepPendingRef.current = true
+      lastHandledActivationRef.current = { direction, at: Date.now() }
+      setActiveDirection(direction)
+      void sendCommandRef.current('control_ptz', {
+        cameraId: cameraIdRef.current,
+        action: 'move',
+        direction,
+        speed: 1.0
+      })
+      stepStopTimerRef.current = setTimeout(() => {
+        stepPendingRef.current = false
+        void sendCommandRef.current('control_ptz', { cameraId: cameraIdRef.current, action: 'stop' })
+        setActiveDirection((prev) => (prev === direction ? null : prev))
+      }, 450)
+    },
+    [clearAllTimers]
+  )
+
+  // Click sem ponteiro/teclado previo (ex.: tecnologia assistiva) executa o
+  // passo; o click sintetizado apos pointerup ou Enter/Espaco e ignorado
+  // porque essas vias ja moveram a camera e registraram a ativacao.
+  const handleActivationClick = useCallback(
+    (direction: PtzDirection) =>
+      (event: React.MouseEvent<HTMLButtonElement>) => {
+        const last = lastHandledActivationRef.current
+        if (last?.direction === direction && Date.now() - last.at < 700) {
+          event.preventDefault()
+          return
+        }
+        runShortStep(direction)
+      },
+    [runShortStep]
+  )
+
+  const handleActivationKeyDown = useCallback(
+    (direction: PtzDirection) =>
+      (event: React.KeyboardEvent<HTMLButtonElement>) => {
+        if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
+        event.preventDefault()
+        runShortStep(direction)
+      },
+    [runShortStep]
+  )
+
+  const handleActivationKeyUp = useCallback((event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === ' ' || event.key === 'Spacebar' || event.key === 'Enter') event.preventDefault()
+  }, [])
+
   // Ao pressionar: envia o comando de mover IMEDIATAMENTE (0ms de latência) com velocidade máxima (1.0)
   const handlePointerDown = useCallback(
     (direction: PtzDirection, event?: React.PointerEvent) => {
@@ -368,6 +435,7 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
       pressStartRef.current = Date.now()
       isHoldingRef.current = true
       isContinuousRef.current = false
+      stepPendingRef.current = false
       setActiveDirection(direction)
 
       const speed = 1.0
@@ -430,8 +498,11 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
       const elapsed = Date.now() - (pressStartRef.current || 0)
       isHoldingRef.current = false
       isContinuousRef.current = false
+      // O click que o navegador dispara apos este pointerup nao deve repetir o passo
+      lastHandledActivationRef.current = { direction, at: Date.now() }
 
       if (wasContinuous || elapsed >= 250) {
+        stepPendingRef.current = false
         setActiveDirection(null)
         void sendCommand('control_ptz', {
           cameraId,
@@ -441,7 +512,9 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
         // Clique rápido (Tap / Step): para garantir um passo consistente e visível (~15 a 20 graus),
         // aguarda o tempo de passo mínimo de 450ms antes de enviar o stop
         const remaining = Math.max(50, 450 - elapsed)
+        stepPendingRef.current = true
         stepStopTimerRef.current = setTimeout(() => {
+          stepPendingRef.current = false
           void sendCommand('control_ptz', {
             cameraId,
             action: 'stop'
@@ -454,16 +527,18 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
   )
 
   const handlePointerCancel = useCallback(
-    (event?: React.PointerEvent) => {
+    (direction: PtzDirection, event?: React.PointerEvent) => {
       if (event?.currentTarget && 'releasePointerCapture' in event.currentTarget) {
         try {
           event.currentTarget.releasePointerCapture(event.pointerId)
         } catch {}
       }
       clearAllTimers()
-      const shouldStop = isHoldingRef.current || isContinuousRef.current
+      const shouldStop = isHoldingRef.current || isContinuousRef.current || stepPendingRef.current
       isHoldingRef.current = false
       isContinuousRef.current = false
+      stepPendingRef.current = false
+      lastHandledActivationRef.current = { direction, at: Date.now() }
       setActiveDirection(null)
       if (shouldStop) {
         void sendCommand('control_ptz', {
@@ -475,21 +550,23 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
     [cameraId, sendCommand, clearAllTimers]
   )
 
-  // Para o movimento caso o componente seja desmontado
+  // Cleanup SOMENTE no unmount (clearAllTimers e estavel): usa os refs mais
+  // recentes, sem enviar stop em re-renders onde sendCommand muda de identidade
   useEffect(() => {
     return () => {
       clearAllTimers()
-      if (isHoldingRef.current || isContinuousRef.current) {
+      if (isHoldingRef.current || isContinuousRef.current || stepPendingRef.current) {
         isHoldingRef.current = false
         isContinuousRef.current = false
-        void sendCommand('control_ptz', { cameraId, action: 'stop' })
+        stepPendingRef.current = false
+        void sendCommandRef.current('control_ptz', { cameraId: cameraIdRef.current, action: 'stop' })
       }
       if (dragCleanupRef.current) {
         dragCleanupRef.current()
         dragCleanupRef.current = null
       }
     }
-  }, [cameraId, sendCommand, clearAllTimers])
+  }, [clearAllTimers])
 
   return (
     <div
@@ -523,7 +600,11 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
             <circle cx="9" cy="16" r="1.5" />
             <circle cx="15" cy="16" r="1.5" />
           </svg>
-          <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+          <span
+            className="w-2 h-2 rounded-full animate-pulse shrink-0"
+            style={{ backgroundColor: 'rgb(var(--success))' }}
+            aria-hidden="true"
+          />
           <span className={`font-semibold text-text truncate ${isCompact ? 'text-[11px] max-w-[95px]' : 'text-xs max-w-[130px]'}`} title={cameraName}>
             {cameraName}
           </span>
@@ -566,11 +647,14 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
           type="button"
           onPointerDown={(e) => handlePointerDown('up', e)}
           onPointerUp={(e) => handlePointerUp('up', e)}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={(e) => handlePointerCancel('up', e)}
+          onClick={handleActivationClick('up')}
+          onKeyDown={handleActivationKeyDown('up')}
+          onKeyUp={handleActivationKeyUp}
           style={{ top: isCompact ? 6 : 10, left: '50%', transform: 'translateX(-50%)' }}
           className={`absolute ${isCompact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full flex items-center justify-center cursor-pointer group z-10 transition-transform duration-150 active:scale-90`}
-          title="Cima"
-          aria-label="Cima"
+          title={t('cameras.ptzUp')}
+          aria-label={t('cameras.ptzUp')}
         >
           <span
             className={`${isCompact ? 'w-2.5 h-2.5' : 'w-3 h-3'} rounded-full transition-all duration-300 ease-out shadow-sm ${
@@ -586,11 +670,14 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
           type="button"
           onPointerDown={(e) => handlePointerDown('down', e)}
           onPointerUp={(e) => handlePointerUp('down', e)}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={(e) => handlePointerCancel('down', e)}
+          onClick={handleActivationClick('down')}
+          onKeyDown={handleActivationKeyDown('down')}
+          onKeyUp={handleActivationKeyUp}
           style={{ bottom: isCompact ? 6 : 10, left: '50%', transform: 'translateX(-50%)' }}
           className={`absolute ${isCompact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full flex items-center justify-center cursor-pointer group z-10 transition-transform duration-150 active:scale-90`}
-          title="Baixo"
-          aria-label="Baixo"
+          title={t('cameras.ptzDown')}
+          aria-label={t('cameras.ptzDown')}
         >
           <span
             className={`${isCompact ? 'w-2.5 h-2.5' : 'w-3 h-3'} rounded-full transition-all duration-300 ease-out shadow-sm ${
@@ -606,11 +693,14 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
           type="button"
           onPointerDown={(e) => handlePointerDown('left', e)}
           onPointerUp={(e) => handlePointerUp('left', e)}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={(e) => handlePointerCancel('left', e)}
+          onClick={handleActivationClick('left')}
+          onKeyDown={handleActivationKeyDown('left')}
+          onKeyUp={handleActivationKeyUp}
           style={{ left: isCompact ? 6 : 10, top: '50%', transform: 'translateY(-50%)' }}
           className={`absolute ${isCompact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full flex items-center justify-center cursor-pointer group z-10 transition-transform duration-150 active:scale-90`}
-          title="Esquerda"
-          aria-label="Esquerda"
+          title={t('cameras.ptzLeft')}
+          aria-label={t('cameras.ptzLeft')}
         >
           <span
             className={`${isCompact ? 'w-2.5 h-2.5' : 'w-3 h-3'} rounded-full transition-all duration-300 ease-out shadow-sm ${
@@ -626,11 +716,14 @@ export const PtzControlCard: React.FC<PtzControlCardProps> = ({
           type="button"
           onPointerDown={(e) => handlePointerDown('right', e)}
           onPointerUp={(e) => handlePointerUp('right', e)}
-          onPointerCancel={handlePointerCancel}
+          onPointerCancel={(e) => handlePointerCancel('right', e)}
+          onClick={handleActivationClick('right')}
+          onKeyDown={handleActivationKeyDown('right')}
+          onKeyUp={handleActivationKeyUp}
           style={{ right: isCompact ? 6 : 10, top: '50%', transform: 'translateY(-50%)' }}
           className={`absolute ${isCompact ? 'w-8 h-8' : 'w-10 h-10'} rounded-full flex items-center justify-center cursor-pointer group z-10 transition-transform duration-150 active:scale-90`}
-          title="Direita"
-          aria-label="Direita"
+          title={t('cameras.ptzRight')}
+          aria-label={t('cameras.ptzRight')}
         >
           <span
             className={`${isCompact ? 'w-2.5 h-2.5' : 'w-3 h-3'} rounded-full transition-all duration-300 ease-out shadow-sm ${

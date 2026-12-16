@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { getSDK } from 'momai:sdk'
 import ContextMenu from './components/ContextMenu'
-import { localizedClassLabel, localizedTriggerLabel, ptLabel } from './vision/labels'
+import { localizedClassLabel, localizedTriggerLabel } from './vision/labels'
 import { classColor, overlayLabelColor } from './vision/theme-color'
 import { useI18n } from './hooks/useI18n'
 import visionIconPng from '../icon.png'
@@ -57,6 +57,7 @@ export function AlertCanvasOverlay({
   objectFit?: 'object-cover' | 'object-contain'
   className?: string
 }): JSX.Element {
+  const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const imgRef = useRef<HTMLImageElement | null>(null)
   const [frameDims, setFrameDims] = useState<{ w: number; h: number } | null>(null)
@@ -91,7 +92,7 @@ export function AlertCanvasOverlay({
         <img
           ref={imgRef}
           src={validSrc}
-          alt="Snapshot"
+          alt={t('panel.snapshotAlt')}
           className={`absolute inset-0 w-full h-full ${objectFit}`}
           onError={(e) => {
             ;(e.currentTarget as HTMLElement).style.display = 'none'
@@ -124,7 +125,7 @@ export function AlertCanvasOverlay({
                   x={`${x1 + 0.5}%`} y={`${Math.max(1.5, y1 - 0.5)}%`}
                   fill={overlayLabelColor()} fontSize="12" fontFamily="sans-serif" fontWeight="bold"
                 >
-                  {ptLabel(box.className)} {Math.round(box.confidence * 100)}%
+                  {localizedClassLabel(box.className, t)} {Math.round(box.confidence * 100)}%
                 </text>
               </g>
             )
@@ -135,11 +136,12 @@ export function AlertCanvasOverlay({
   )
 }
 
-function formatTime(ts?: number): string {
+function formatTime(ts?: number, locale?: string): string {
   if (!ts) return ''
+  const tag = locale || 'pt-BR'
   const d = new Date(ts)
-  const dateStr = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' })
-  const timeStr = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  const dateStr = d.toLocaleDateString(tag, { day: '2-digit', month: '2-digit', year: 'numeric' })
+  const timeStr = d.toLocaleTimeString(tag, { hour: '2-digit', minute: '2-digit' })
   return `${dateStr} ${timeStr}`
 }
 
@@ -159,7 +161,7 @@ async function pauseMonitor(monitorId: string | undefined, onClose?: () => void)
   // Fechar o overlay DESTRÓI a janela do overlay (Electron), o que abortaria um
   // fetch comum ainda em andamento e a pausa nunca chegaria ao servidor.
   // keepalive mantém o request vivo mesmo com a janela fechando em seguida.
-  const baseUrl = (window as any).api?.getApiBaseUrl?.() || 'http://127.0.0.1:8000'
+  const baseUrl = (window as any).api?.getApiBaseUrl?.() || 'http://127.0.0.1:8050'
   const token = (window as any).api?.getSessionToken?.() || ''
   void fetch(`${baseUrl}/extensions/${EXT_ID}/command`, {
     method: 'POST',
@@ -172,7 +174,7 @@ async function pauseMonitor(monitorId: string | undefined, onClose?: () => void)
 }
 
 export function VisionAlertCard({ data }: { data?: AlertData }): JSX.Element {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [stopping, setStopping] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -186,18 +188,15 @@ export function VisionAlertCard({ data }: { data?: AlertData }): JSX.Element {
       return
     }
     if (!data?.snapshotId) return
-    let cancelled = false
-    sdk.api
-      .get<{ dataUri?: string }>(`/extensions/${EXT_ID}/snapshot/${data.snapshotId}`)
-      .then((res) => {
-        if (!cancelled && res.ok && res.data?.dataUri) {
-          setEffectiveImageUri(res.data.dataUri)
-        }
-      })
-      .catch(() => {})
-    return () => {
-      cancelled = true
-    }
+    // CT-09: a rota /extensions/momai-vision/snapshot/:id nao existe no host;
+    // montar a URL de midia como a pagina faz (sdk.media.url + snapshots/<id>.jpg)
+    try {
+      const mediaUrl = sdk.media?.url?.(EXT_ID, `snapshots/${data.snapshotId}.jpg`)
+      if (mediaUrl) {
+        const base = (window as any).api?.getApiBaseUrl?.() || ''
+        setEffectiveImageUri(`${base}${mediaUrl}`)
+      }
+    } catch {}
   }, [data?.imageDataUri, data?.snapshotId])
 
   const toggleExpand = () => {
@@ -311,7 +310,7 @@ export function VisionAlertCard({ data }: { data?: AlertData }): JSX.Element {
           </span>
           <div className="min-w-0">
             <p className="text-sm font-semibold truncate">{title}</p>
-            <p className="text-xs text-text-muted truncate">{subtitle || formatTime(data?.ts)}</p>
+            <p className="text-xs text-text-muted truncate">{subtitle || formatTime(data?.ts, locale)}</p>
           </div>
         </div>
         <div
@@ -379,7 +378,7 @@ export function VisionAlertCard({ data }: { data?: AlertData }): JSX.Element {
           {data?.description || (isSnapshot ? t('triggers.snapshot') : t('alerts.title'))}
         </p>
         {data?.triggeredBy && !isSnapshot ? (
-          <p className="mt-1 text-xs text-text-muted">{formatTime(data.ts)} · {localizedTriggerLabel(data, t)}</p>
+          <p className="mt-1 text-xs text-text-muted">{formatTime(data.ts, locale)} · {localizedTriggerLabel(data, t)}</p>
         ) : null}
         <div
           className="mt-3 flex gap-2"
@@ -435,7 +434,7 @@ export function VisionAlertCard({ data }: { data?: AlertData }): JSX.Element {
               : []),
             {
               id: 'copy-desc',
-              label: t('common.confirm'),
+              label: t('panel.copyDescription'),
               onClick: () => {
                 try {
                   void navigator.clipboard?.writeText?.(
