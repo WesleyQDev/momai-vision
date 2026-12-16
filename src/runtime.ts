@@ -38,7 +38,6 @@ import {
   RTSP_MID_STREAM_CHECK_MS,
   RTSP_MID_STREAM_STALL_MS,
   RTSP_PREFERRED_TRANSPORT_DEFAULT,
-  RTSP_PROFILE_SWITCH_DELAY_MS,
   buildRtspFfmpegArgs,
   createRtspDecoderLogThrottle,
   decideRtspProfileTransition,
@@ -99,7 +98,10 @@ import {
   recordAlert,
   trimAlerts,
   clearAlerts,
-  deleteAlertsWhere
+  deleteAlertsWhere,
+  ALERT_RETENTION_MS,
+  MAX_ALERTS,
+  resolveSnapshotRetentionMs
 } from './snapshots-store'
 
 const SKILL_ID = process.env.MOMAI_EXTENSION_ID || 'momai-vision'
@@ -142,7 +144,31 @@ let bridge: MomaiBridge | null = null
 // Host HTTP API
 // ---------------------------------------------------------------------------
 
-async function hostFetch(pathname: string, init: RequestInit = {}): Promise<Response> {
+// Deadline padrão das chamadas ao host. O bridge interno do host tem timeouts
+// de até 30s por operação; sem um teto local aqui, um host/bridge travado
+// deixava sockets e promises pendurados indefinidamente no worker.
+const HOST_FETCH_TIMEOUT_MS = 15000
+
+type HostFetchInit = RequestInit & { timeoutMs?: number }
+
+function composeAbortSignals(signals: Array<AbortSignal | null | undefined>): AbortSignal | undefined {
+  const valid = signals.filter((s): s is AbortSignal => Boolean(s))
+  if (valid.length === 0) return undefined
+  if (valid.length === 1) return valid[0]
+  const anyFn = (AbortSignal as unknown as { any?: (list: AbortSignal[]) => AbortSignal }).any
+  if (typeof anyFn === 'function') return anyFn(valid)
+  const controller = new AbortController()
+  for (const signal of valid) {
+    if (signal.aborted) {
+      controller.abort(signal.reason)
+      break
+    }
+    signal.addEventListener('abort', () => controller.abort(signal.reason), { once: true })
+  }
+  return controller.signal
+}
+
+async function hostFetch(pathname: string, init: HostFetchInit = {}): Promise<Response> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'x-extension-id': SKILL_ID
@@ -151,10 +177,32 @@ async function hostFetch(pathname: string, init: RequestInit = {}): Promise<Resp
   if (init.headers) {
     Object.assign(headers, init.headers as Record<string, string>)
   }
-  return fetch(`${API_URL}${pathname}`, { ...init, headers })
+  const timeoutMs =
+    typeof init.timeoutMs === 'number' && Number.isFinite(init.timeoutMs) && init.timeoutMs > 0
+      ? init.timeoutMs
+      : HOST_FETCH_TIMEOUT_MS
+  const { timeoutMs: _timeoutMs, signal: externalSignal, ...rest } = init
+  const deadline = new AbortController()
+  const timer = setTimeout(() => {
+    try {
+      deadline.abort(new Error(`host request timed out after ${timeoutMs}ms: ${pathname}`))
+    } catch { }
+  }, timeoutMs)
+  const unrefTimer = timer as unknown as { unref?: () => void }
+  if (typeof unrefTimer.unref === 'function') unrefTimer.unref()
+  try {
+    const signal = composeAbortSignals([externalSignal, deadline.signal])
+    return await fetch(`${API_URL}${pathname}`, {
+      ...rest,
+      headers,
+      ...(signal ? { signal } : {})
+    })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
-async function hostJson<T>(pathname: string, init: RequestInit = {}): Promise<T> {
+async function hostJson<T>(pathname: string, init: HostFetchInit = {}): Promise<T> {
   const res = await hostFetch(pathname, init)
   if (!res.ok) {
     throw new Error(`host request failed: ${pathname} (${res.status})`)
@@ -168,21 +216,115 @@ async function hostJson<T>(pathname: string, init: RequestInit = {}): Promise<T>
 // (ex.: o modal "Adicionar câmera" espera o list_cameras). Com este limite,
 // nenhuma chamada ao host segura a resposta de um comando por mais que o
 // valor configurado — a operação continua no fundo e converge pelos retries
-// do sync (5s) / reconnect, mas nunca mais trava o caller.
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+// do sync (5s) / reconnect, mas nunca mais trava o caller. O 4º argumento
+// opcional (AbortController/AbortSignal) aborta a operação subjacente quando
+// o deadline estoura ou quando o sinal externo já foi abortado.
+export function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string,
+  abort?: AbortController | AbortSignal
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms)
+    const controller =
+      abort && typeof (abort as AbortController).abort === 'function'
+        ? (abort as AbortController)
+        : undefined
+    const signal = controller ? controller.signal : (abort as AbortSignal | undefined)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let settled = false
+    const abortError = (): Error => {
+      const reason = signal?.reason
+      if (reason instanceof Error) return reason
+      return new Error(`${label} aborted`)
+    }
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      if (signal) signal.removeEventListener('abort', onAbort)
+    }
+    const onAbort = () => {
+      if (settled) return
+      settled = true
+      cleanup()
+      reject(abortError())
+    }
+    if (signal?.aborted) {
+      promise.catch(() => { })
+      reject(abortError())
+      return
+    }
+    if (signal) signal.addEventListener('abort', onAbort, { once: true })
+    timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      cleanup()
+      const err = new Error(`${label} timed out after ${ms}ms`)
+      try {
+        controller?.abort(err)
+      } catch { }
+      reject(err)
+    }, ms)
     promise.then(
       (v) => {
-        clearTimeout(timer)
+        if (settled) return
+        settled = true
+        cleanup()
         resolve(v)
       },
       (e) => {
-        clearTimeout(timer)
+        if (settled) return
+        settled = true
+        cleanup()
         reject(e)
       }
     )
   })
+}
+
+// Redige credenciais embutidas em URLs antes de logar/persistir/retornar
+// stderr do FFmpeg, lastError e mensagens de erro. Cobre múltiplas URLs na
+// mesma linha (redactCameraUrl sozinho só troca a primeira ocorrência).
+export function redactLogText(text: string): string {
+  if (!text || typeof text !== 'string') return ''
+  return text
+    .split(/(\s+)/)
+    .map((part) => (/:\/\//.test(part) ? redactCameraUrl(part) : part))
+    .join('')
+    .replace(/:\/\/[^@\s]*@/g, '://***@')
+}
+
+// Escapa curingas do operador -like do PowerShell (* ? [ ]) e o próprio
+// backtick de escape antes de o host montar o padrão do filtro.
+export function escapePowerShellLikePattern(value: string): string {
+  return String(value || '').replace(/[`*?\[\]]/g, '`$&')
+}
+
+// Log com throttle por chave: evita inundar o log em falhas repetitivas de
+// storage/tick sem esconder o primeiro erro.
+const logThrottleAt = new Map<string, number>()
+function logThrottled(key: string, message: string, intervalMs: number = 10000): void {
+  const now = Date.now()
+  const last = logThrottleAt.get(key) || 0
+  if (now - last < intervalMs) return
+  logThrottleAt.set(key, now)
+  bridge?.log(message)
+}
+
+// Envolve hostFetch com o mesmo deadline e abortando a requisição subjacente.
+async function timedHostFetch(
+  pathname: string,
+  init: HostFetchInit = {},
+  ms: number = HOST_FETCH_TIMEOUT_MS,
+  label: string = `host ${pathname}`
+): Promise<Response> {
+  const controller = new AbortController()
+  const signal = composeAbortSignals([init.signal, controller.signal])
+  return withTimeout(
+    hostFetch(pathname, { ...init, ...(signal ? { signal } : {}) }),
+    ms,
+    label,
+    controller
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -478,10 +620,14 @@ async function refreshWebcams(force = false): Promise<void> {
     let lastErr: unknown = null
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
+        const listController = new AbortController()
         const data = await withTimeout(
-          hostJson<{ cameras: Array<{ deviceId: string; label: string }> }>('/media/camera/list'),
+          hostJson<{ cameras: Array<{ deviceId: string; label: string }> }>('/media/camera/list', {
+            signal: listController.signal
+          }),
           2500,
-          'camera list'
+          'camera list',
+          listController
         )
         if (Array.isArray(data?.cameras)) {
           webcamCache = data.cameras.map((cam) => ({
@@ -805,10 +951,16 @@ async function startMjpeg(camera: CameraEntry): Promise<void> {
           // Timeout curto por candidato: não segurar a thread da webcam por 21s de TCP timeout
           // se o IP estiver com URL/path errado (ex.: rtsp /onvif1 inexistente). Cada tentativa
           // tem no máximo 3s — se falhar, tenta próximo candidato e só depois RTSP.
+          const candidateController = new AbortController()
+          const candidateSignal = composeAbortSignals([controller.signal, candidateController.signal])
           const res = await withTimeout(
-            fetch(reqUrl, { headers: reqHeaders, signal: controller.signal }),
+            fetch(reqUrl, {
+              headers: reqHeaders,
+              ...(candidateSignal ? { signal: candidateSignal } : {})
+            }),
             3000,
-            `http candidate ${reqUrl}`
+            `http candidate ${redactLogText(reqUrl)}`,
+            candidateController
           ).catch(() => null) as Response | null
           if (!res || !res.ok || !res.body) continue
 
@@ -828,10 +980,16 @@ async function startMjpeg(camera: CameraEntry): Promise<void> {
               const started = Date.now()
               let ok = false
               try {
+                const pollController = new AbortController()
+                const pollSignal = composeAbortSignals([controller.signal, pollController.signal])
                 const snapRes = await withTimeout(
-                  fetch(reqUrl, { headers: reqHeaders, signal: controller.signal }),
+                  fetch(reqUrl, {
+                    headers: reqHeaders,
+                    ...(pollSignal ? { signal: pollSignal } : {})
+                  }),
                   4000,
-                  'snapshot poll'
+                  'snapshot poll',
+                  pollController
                 ).catch(() => null) as Response | null
                 if (snapRes && snapRes.ok) {
                   const buf = await snapRes.arrayBuffer()
@@ -934,7 +1092,7 @@ function stopMjpeg(cameraId: string): void {
     entry.controller.abort()
     mjpegStreams.delete(cameraId)
   }
-  stopRtsp(cameraId)
+  void stopRtsp(cameraId)
   disposeFramePushQueue(cameraId)
 }
 
@@ -945,20 +1103,29 @@ const ipFrozenLightAttempts = new Map<string, number>()
 const ipLastHardResetTs = new Map<string, number>()
 const ipHardCooldownUntil = new Map<string, number>()
 
+async function runEncodedPowerShell(script: string): Promise<void> {
+  const { execFile } = await import('node:child_process')
+  await new Promise<void>((resolve) => {
+    try {
+      execFile(
+        'powershell',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShellCommand(script)],
+        { timeout: 5000, windowsHide: true },
+        () => resolve()
+      )
+    } catch {
+      resolve()
+    }
+  })
+}
+
 async function killOrphanFfmpegForCamera(camera: CameraEntry): Promise<void> {
   if (process.platform !== 'win32') return
   const host = extractRtspHost(camera.url || camera.id)
   if (!host) return
   try {
-    const { exec } = await import('node:child_process')
-    const script = buildOrphanFfmpegKillScript(host)
-    await new Promise<void>((resolve) => {
-      exec(
-        `powershell -NoProfile -NonInteractive -EncodedCommand ${encodePowerShellCommand(script)}`,
-        { timeout: 5000, windowsHide: true },
-        () => resolve()
-      )
-    })
+    const script = buildOrphanFfmpegKillScript(escapePowerShellLikePattern(host))
+    await runEncodedPowerShell(script)
   } catch {
     // Best-effort cleanup: a missing PowerShell or a locked process just
     // leaves the previous behavior (the strategy retry handles it).
@@ -1050,19 +1217,85 @@ interface RtspSession {
   retryTimer?: ReturnType<typeof setTimeout>
 }
 
+const CHILD_KILL_ESCALATION_MS = 1000
+const CHILD_EXIT_WAIT_MS = 4000
+
+/**
+ * Encerra um child process com escalonamento SIGTERM → SIGKILL e aguarda o
+ * evento exit/close. Resolve mesmo se o processo já tiver saído ou se o kill
+ * falhar, com um teto de segurança para não travar o worker para sempre.
+ */
+export function terminateChildProcess(
+  child: import('node:child_process').ChildProcess | null,
+  label: string
+): Promise<void> {
+  if (!child) return Promise.resolve()
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+  void label
+  return new Promise<void>((resolve) => {
+    let finished = false
+    let escalationTimer: ReturnType<typeof setTimeout> | undefined
+    let safetyTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = () => {
+      if (finished) return
+      finished = true
+      if (escalationTimer) clearTimeout(escalationTimer)
+      if (safetyTimer) clearTimeout(safetyTimer)
+      child.removeListener('exit', finish)
+      child.removeListener('close', finish)
+      child.removeListener('error', finish)
+      resolve()
+    }
+    child.once('exit', finish)
+    child.once('close', finish)
+    child.once('error', finish)
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      finish()
+      return
+    }
+    escalationTimer = setTimeout(() => {
+      if (finished) return
+      try {
+        child.kill('SIGKILL')
+      } catch {
+        finish()
+      }
+    }, CHILD_KILL_ESCALATION_MS)
+    safetyTimer = setTimeout(finish, CHILD_EXIT_WAIT_MS)
+  })
+}
+
 const rtspSessions = new Map<string, RtspSession>()
 const rtspConnectingCams = new Set<string>()
+const rtspExiting = new Map<string, Promise<void>>()
 
-function stopRtsp(cameraId: string): void {
+function trackRtspExit(cameraId: string, promise: Promise<void>): Promise<void> {
+  const tracked = promise.catch(() => { }).finally(() => {
+    if (rtspExiting.get(cameraId) === tracked) rtspExiting.delete(cameraId)
+  })
+  rtspExiting.set(cameraId, tracked)
+  return tracked
+}
+
+function waitForRtspExit(cameraId: string): Promise<void> {
+  return rtspExiting.get(cameraId) || Promise.resolve()
+}
+
+function stopRtsp(cameraId: string): Promise<void> {
   const session = rtspSessions.get(cameraId)
-  if (!session) return
+  if (!session) return waitForRtspExit(cameraId)
   session.alive = false
   if (session.retryTimer) {
     clearTimeout(session.retryTimer)
     session.retryTimer = undefined
   }
-  try { session.ffmpeg?.kill() } catch { }
   rtspSessions.delete(cameraId)
+  return trackRtspExit(
+    cameraId,
+    terminateChildProcess(session.ffmpeg, `ffmpeg:${redactLogText(cameraId)}`)
+  )
 }
 
 // Shared cooldown written by "clear cache and connections". While it is
@@ -1180,40 +1413,39 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
     const decoderLogThrottle = createRtspDecoderLogThrottle()
 
     const initialTransport = resolveInitialTransport(camera.transport)
-    let switchTimer: ReturnType<typeof setTimeout> | undefined
+    let switchSeq = 0
 
     entry.switchProfile = (nextProfile: RtspStreamProfile) => {
       if (entry.controller.signal.aborted) return
       entry.profile = nextProfile
-      if (switchTimer) {
-        clearTimeout(switchTimer)
-        switchTimer = undefined
-      }
+      const seq = ++switchSeq
       const activeSession = rtspSessions.get(camera.id)
-      if (activeSession) {
-        activeSession.alive = false
-        if (activeSession.retryTimer) {
-          clearTimeout(activeSession.retryTimer)
-          activeSession.retryTimer = undefined
-        }
-        try {
-          activeSession.ffmpeg?.kill()
-        } catch { }
-        rtspSessions.delete(camera.id)
-      }
-      switchTimer = setTimeout(() => {
-        switchTimer = undefined
-        if (entry.controller.signal.aborted || entry.profile !== nextProfile) return
-        void trySpawn(resolveInitialTransport(camera.transport))
-      }, RTSP_PROFILE_SWITCH_DELAY_MS)
+      const waitExit = activeSession ? stopRtsp(camera.id) : waitForRtspExit(camera.id)
+      void waitExit
+        .then(() => {
+          if (seq !== switchSeq) return
+          if (entry.controller.signal.aborted || entry.profile !== nextProfile) return
+          return trySpawn(resolveInitialTransport(camera.transport))
+        })
+        .catch((err: unknown) => {
+          logLifecycleError(
+            `[vision] RTSP profile switch failed for ${camera.name}: ${err instanceof Error ? err.message : String(err)}`
+          )
+        })
     }
 
     const trySpawn = async (transport: RtspTransport) => {
+      const pendingExit = rtspExiting.get(camera.id)
+      if (pendingExit) await pendingExit
+      if (entry.controller.signal.aborted) return
       const cooldown = await rtspCooldownFor(camera.id)
       if (cooldown > 0) {
         logRtspCooldownSkip(camera, cooldown)
         return
       }
+      if (entry.controller.signal.aborted) return
+      const existingSession = rtspSessions.get(camera.id)
+      if (existingSession?.alive) return
       const activeProfile = entry.profile
       bridge?.log(`[vision] RTSP: connecting via FFmpeg to ${camera.name} (${redactedUrl}) [${transport}] [${resolveRtspCodec(camera.codec)}] [${activeProfile}]...`)
       const ffmpegArgs = buildRtspFfmpegArgs(url, transport, camera.previewWidth, camera.codec, activeProfile)
@@ -1304,7 +1536,8 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
         }
       })
 
-      const handleStderrLine = (line: string): void => {
+      const handleStderrLine = (rawLine: string): void => {
+        const line = redactLogText(rawLine)
         if (isBenignRtspStderr(line)) return
         const lower = line.toLowerCase()
         if (
@@ -1341,7 +1574,9 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
       })
 
       ffmpeg.on('error', (err) => {
-        bridge?.log(`[vision] RTSP: spawn failed for ${camera.name}: ${err.message} (is ffmpeg installed?)`)
+        bridge?.log(
+          `[vision] RTSP: spawn failed for ${camera.name}: ${redactLogText(err.message)} (is ffmpeg installed?)`
+        )
         connectState.lastError = 'ffmpeg-missing'
         connectState.failures++
         session.alive = false
@@ -1360,7 +1595,7 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
         stopMidStreamWatchdog()
         if (!session.alive) return
         session.alive = false
-        bridge?.log(`[vision] RTSP FFmpeg exit for ${camera.name} code=${code} signal=${signal} hadFirstFrame=${hadFirstFrame} stderr=${stderrBuf.slice(-200)}`)
+        bridge?.log(`[vision] RTSP FFmpeg exit for ${camera.name} code=${code} signal=${signal} hadFirstFrame=${hadFirstFrame} stderr=${redactLogText(stderrBuf).slice(-200)}`)
         if (entry.controller.signal.aborted) {
           bridge?.log(`[vision] RTSP: FFmpeg stopped for ${camera.name} [${transport}] code=${code}`)
           rtspSessions.delete(camera.id)
@@ -1389,7 +1624,8 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
         }
         if (decision.action === 'backoff-socket-lock') {
           connectState.failures++
-          const hint = stderrBuf.trim().slice(-160) || `exit code=${code} signal=${signal}`
+          const hint = redactLogText(stderrBuf.trim()).slice(-160) || `exit code=${code} signal=${signal}`
+          // (already redacted; stored memory only and re-redacted when returned)
           connectState.lastError = hint
           bridge?.log(
             `[vision] RTSP: ${camera.name} port busy, server error or timed out — cooling down for ${Math.round(decision.delayMs / 1000)}s to release camera sockets...`
@@ -1411,7 +1647,7 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
         // floods the log. Mid-stream drops keep the fast restart.
         const delayMs = hadFirstFrame ? decision.delayMs : nextReconnectDelayMs(connectState.failures)
         if (!hadFirstFrame) {
-          const hint = stderrBuf.trim().slice(-160) || `exit code=${code} signal=${signal}`
+          const hint = redactLogText(stderrBuf.trim()).slice(-160) || `exit code=${code} signal=${signal}`
           connectState.lastError = hint
         }
         if (hadFirstFrame || shouldLogRetry(connectState.failures)) {
@@ -1429,19 +1665,17 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
       })
 
       entry.controller.signal.addEventListener('abort', () => {
-        if (switchTimer) {
-          clearTimeout(switchTimer)
-          switchTimer = undefined
-        }
         clearTimeout(firstFrameWatchdog)
         stopMidStreamWatchdog()
-        if (session.retryTimer) {
-          clearTimeout(session.retryTimer)
-          session.retryTimer = undefined
+        if (rtspSessions.get(camera.id) === session) {
+          void stopRtsp(camera.id)
+        } else {
+          session.alive = false
+          if (session.retryTimer) {
+            clearTimeout(session.retryTimer)
+            session.retryTimer = undefined
+          }
         }
-        session.alive = false
-        try { ffmpeg.kill() } catch { }
-        rtspSessions.delete(camera.id)
         mjpegStreams.delete(camera.id)
       }, { once: true })
 
@@ -1528,10 +1762,26 @@ function stopWebcamStream(cameraId: string): void {
   }
 }
 
-async function getCameraFrame(camera: CameraEntry): Promise<{ jpegBase64: string; width?: number; height?: number } | null> {
+interface CameraFrameOptions {
+  /** When set, only frames with a timestamp strictly newer than this are accepted. */
+  minTs?: number
+}
+
+export function isFrameNewerThan(latestTs: number | undefined, minTs: number | undefined): boolean {
+  if (typeof minTs !== 'number' || !Number.isFinite(minTs) || minTs <= 0) return true
+  return typeof latestTs === 'number' && Number.isFinite(latestTs) && latestTs > minTs
+}
+
+async function getCameraFrame(
+  camera: CameraEntry,
+  opts: CameraFrameOptions = {}
+): Promise<{ jpegBase64: string; width?: number; height?: number } | null> {
+  const minTs = typeof opts.minTs === 'number' && Number.isFinite(opts.minTs) ? opts.minTs : 0
+  const isFresh = (ts: number | undefined): boolean => isFrameNewerThan(ts, minTs)
   if (camera.source === 'ip') {
     const entry = mjpegStreams.get(camera.id)
     if (!entry || !entry.latest || entry.latest.length === 0) return null
+    if (!isFresh(entry.latestTs)) return null
     // Base64 sob demanda: o frame é mantido binário no stream (~24x/s) e só é
     // encoded aqui quando alguém consome (ticker 1/s / snapshot / get_frame).
     entry.lastConsumerTs = Date.now()
@@ -1541,13 +1791,22 @@ async function getCameraFrame(camera: CameraEntry): Promise<{ jpegBase64: string
   if (camera.source === 'webcam' && camera.deviceId) {
     const entry = webcamStreams.get(camera.id)
     if (entry && entry.latest && entry.latest.length > 0) {
+      if (!isFresh(entry.latestTs)) return null
       return { jpegBase64: entry.latest.toString('base64') }
     }
     // Fallback: pull the latest stored frame from node-core (cold start).
     try {
-      const data = await hostJson<{ jpegBase64: string; width?: number; height?: number; ts?: number }>(
-        `/media/camera/frame/${encodeURIComponent(camera.deviceId)}`
+      const frameController = new AbortController()
+      const data = await withTimeout(
+        hostJson<{ jpegBase64: string; width?: number; height?: number; ts?: number }>(
+          `/media/camera/frame/${encodeURIComponent(camera.deviceId)}`,
+          { signal: frameController.signal }
+        ),
+        5000,
+        'webcam frame',
+        frameController
       )
+      if (minTs > 0 && typeof data.ts === 'number' && data.ts <= minTs) return null
       return data
     } catch {
       return null
@@ -1555,9 +1814,17 @@ async function getCameraFrame(camera: CameraEntry): Promise<{ jpegBase64: string
   }
   if (!camera.deviceId) return null
   try {
-    const data = await hostJson<{ jpegBase64: string; width?: number; height?: number; ts?: number }>(
-      `/media/camera/frame/${encodeURIComponent(camera.deviceId)}`
+    const frameController = new AbortController()
+    const data = await withTimeout(
+      hostJson<{ jpegBase64: string; width?: number; height?: number; ts?: number }>(
+        `/media/camera/frame/${encodeURIComponent(camera.deviceId)}`,
+        { signal: frameController.signal }
+      ),
+      5000,
+      'camera frame',
+      frameController
     )
+    if (minTs > 0 && typeof data.ts === 'number' && data.ts <= minTs) return null
     return data
   } catch {
     return null
@@ -1573,6 +1840,8 @@ interface EngineProcess {
   pending: Map<string, { resolve: (v: EngineResult) => void; reject: (e: Error) => void }>
   nextId: number
   ready: Promise<void>
+  /** In-flight escalated termination (idempotent). */
+  terminating?: Promise<void>
 }
 
 interface EngineResult {
@@ -1588,11 +1857,45 @@ let lastEngineSpawnTs = 0
 // no mesmo tick. Sem isto os dois passam pelo check de `engine` nulo e spawnam
 // dois children de ~38MB (um fica órfão). Compartilha a promise em voo.
 let engineStarting: Promise<EngineProcess> | null = null
+let engineShutdown: Promise<void> | null = null
+
+/**
+ * Encerra o child do engine com escalonamento (SIGTERM → SIGKILL), rejeita os
+ * detects pendentes, zera o estado global e só então libera um novo spawn.
+ */
+function shutdownEngineProcess(eng: EngineProcess, reason: string): Promise<void> {
+  if (eng.terminating) return eng.terminating
+  if (engine === eng) engine = null
+  warmupDone = null
+  for (const [, entry] of eng.pending) {
+    entry.reject(new Error(`CV engine stopped (${reason})`))
+  }
+  eng.pending.clear()
+  try {
+    eng.child.send({ type: 'shutdown' })
+  } catch { }
+  const task = terminateChildProcess(eng.child, `engine:${reason}`).finally(() => {
+    if (engine === eng) engine = null
+  })
+  eng.terminating = task
+  const tracked = task.catch(() => { }).finally(() => {
+    if (engineShutdown === tracked) engineShutdown = null
+  })
+  engineShutdown = tracked
+  return task
+}
 
 function ensureEngine(): Promise<EngineProcess> {
   if (engine && engine.child.connected) return Promise.resolve(engine)
   if (engineStarting) return engineStarting
-  engineStarting = spawnEngine().finally(() => {
+  engineStarting = (async () => {
+    if (engineShutdown) await engineShutdown
+    if (engine && !engine.child.connected) {
+      await shutdownEngineProcess(engine, 'disconnected').catch(() => { })
+    }
+    if (engine && engine.child.connected) return engine
+    return spawnEngine()
+  })().finally(() => {
     engineStarting = null
   })
   return engineStarting
@@ -1687,10 +1990,12 @@ async function spawnEngine(): Promise<EngineProcess> {
   try {
     await engineProcess.ready
   } catch (err) {
-    // O child não ficou pronto — derruba para não deixar um processo órfão.
+    // O child não ficou pronto — derruba e aguarda o exit para não deixar um
+    // processo órfão nem respawnar em cima do anterior.
     logLifecycleError(`[vision] CV engine failed to start (${Date.now() - spawnT0}ms): ${err instanceof Error ? err.message : String(err)}`)
-    try { child.kill() } catch { }
     engine = null
+    warmupDone = null
+    await terminateChildProcess(child, 'engine-start-failed')
     throw err
   }
   logLifecycle(`[vision] CV engine ready in ${Date.now() - spawnT0}ms (${enginePath})`)
@@ -1703,6 +2008,10 @@ async function engineDetect(jpegBase64: string): Promise<EngineResult> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       eng.pending.delete(id)
+      // Filho travado não pode continuar sendo reutilizado: mata com
+      // escalonamento, zera engine/warmupDone e garante que o próximo spawn
+      // espere o exit (ensureEngine aguarda engineShutdown).
+      void shutdownEngineProcess(eng, 'detect-timeout')
       reject(new Error('CV engine detect timed out'))
     }, 60000)
     eng.pending.set(id, {
@@ -1715,7 +2024,13 @@ async function engineDetect(jpegBase64: string): Promise<EngineResult> {
         reject(e)
       }
     })
-    eng.child.send({ type: 'detect', id, jpegBase64 })
+    try {
+      eng.child.send({ type: 'detect', id, jpegBase64 })
+    } catch (err) {
+      clearTimeout(timer)
+      eng.pending.delete(id)
+      reject(err instanceof Error ? err : new Error(String(err)))
+    }
   })
 }
 
@@ -1725,20 +2040,43 @@ async function engineDetect(jpegBase64: string): Promise<EngineResult> {
 async function warmupEngine(): Promise<void> {
   const eng = await ensureEngine()
   return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      reject(new Error('CV engine warmup timed out'))
-    }, 90000)
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      eng.child.removeListener('message', onMsg)
+      eng.child.removeListener('exit', onExit)
+      eng.child.removeListener('error', onExit)
+    }
+    const finish = (fn: () => void) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      fn()
+    }
     const onMsg = (msg: unknown) => {
       const m = msg as { type?: string; ok?: boolean; error?: string }
       if (m.type === 'warmup-result') {
-        clearTimeout(timer)
-        eng.child.removeListener('message', onMsg)
-        if (m.ok) resolve()
-        else reject(new Error(m.error || 'CV engine warmup failed'))
+        finish(() => {
+          if (m.ok) resolve()
+          else reject(new Error(m.error || 'CV engine warmup failed'))
+        })
       }
     }
+    const onExit = () => {
+      finish(() => reject(new Error('CV engine exited during warmup')))
+    }
+    timer = setTimeout(() => {
+      finish(() => reject(new Error('CV engine warmup timed out')))
+    }, 90000)
     eng.child.on('message', onMsg)
-    eng.child.send({ type: 'warmup' })
+    eng.child.once('exit', onExit)
+    eng.child.once('error', onExit)
+    try {
+      eng.child.send({ type: 'warmup' })
+    } catch (err) {
+      finish(() => reject(err instanceof Error ? err : new Error(String(err))))
+    }
   })
 }
 
@@ -1891,17 +2229,17 @@ async function requireEnginePath(): Promise<string> {
   return ENGINE_DIR_FALLBACK
 }
 
-function stopEngine(reason: string = 'idle'): void {
-  if (engine) {
-    logLifecycle(`[vision] CV engine stopping (YOLO shutdown, reason=${reason})...`)
-  }
+function stopEngine(reason: string = 'idle'): Promise<void> {
   clearEngineIdleTimer()
-  try {
-    engine?.child.send({ type: 'shutdown' })
-  } catch { }
-  // Allow the next demand to spawn and warm a fresh child instead of
-  // reusing a stale resolved warmup promise tied to the stopped child.
+  const eng = engine
   warmupDone = null
+  if (!eng) {
+    return engineShutdown || Promise.resolve()
+  }
+  logLifecycle(`[vision] CV engine stopping (YOLO shutdown, reason=${reason})...`)
+  // Mata o filho com SIGTERM → SIGKILL, zera engine/warmupDone e aguarda o
+  // exit; o próximo ensureEngine espera este shutdown antes de respawnar.
+  return shutdownEngineProcess(eng, reason)
 }
 
 export { stopEngine }
@@ -1993,7 +2331,7 @@ async function loadIndex(): Promise<SnapshotMeta[]> {
 async function saveSnapshot(jpegBase64: string, meta: Omit<SnapshotMeta, 'id' | 'ts'>): Promise<SnapshotMeta> {
   const config = await loadConfig()
   const maxSnapshots = Math.min(Math.max(Number(config.maxSnapshots) || MAX_SNAPSHOTS, 20), 1000)
-  const maxAgeMs = Math.min(Math.max(Number(config.retentionDays) || 7, 1), 90) * 24 * 60 * 60 * 1000
+  const maxAgeMs = resolveSnapshotRetentionMs(config.retentionDays)
   const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const bytes = Uint8Array.from(Buffer.from(jpegBase64, 'base64'))
   await bridge!.saveFile(`snapshots/${id}.jpg`, bytes)
@@ -2021,13 +2359,32 @@ function resolveSnapshotsDir(): string {
       : path.join(process.env.MOMAI_DATA_DIR || '', 'extensions', SKILL_ID, 'snapshots')
 }
 
+const SNAPSHOT_ID_PATTERN = /^[A-Za-z0-9._-]+$/
+
+/**
+ * Resolves a snapshot id to a file inside snapshotsDir. Uses the same strict
+ * id allowlist as readSnapshotFile and verifies the resolved path stays in
+ * snapshotsDir (defense in depth against path traversal).
+ */
+export function resolveSnapshotFilePath(id: string, snapshotsDir: string): string | null {
+  if (typeof id !== 'string' || !SNAPSHOT_ID_PATTERN.test(id)) return null
+  const base = path.resolve(snapshotsDir)
+  const target = path.resolve(base, `${id}.jpg`)
+  if (path.dirname(target) !== base) return null
+  const rel = path.relative(base, target)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+  return target
+}
+
 async function deleteSnapshotFiles(ids: string[]): Promise<void> {
   try {
     const fs = await import('node:fs/promises')
-    const snapshotsDir = resolveSnapshotsDir()
+    const snapshotsDir = path.resolve(resolveSnapshotsDir())
     for (const id of ids) {
+      const target = resolveSnapshotFilePath(id, snapshotsDir)
+      if (!target) continue
       try {
-        await fs.unlink(path.join(snapshotsDir, `${id}.jpg`))
+        await fs.unlink(target)
       } catch { }
     }
   } catch { }
@@ -2038,10 +2395,11 @@ async function deleteSnapshotFiles(ids: string[]): Promise<void> {
  * so reject anything that is not a plain file name before touching the disk.
  */
 async function readSnapshotFile(id: string): Promise<string | null> {
-  if (!/^[A-Za-z0-9._-]+$/.test(id)) return null
+  const target = resolveSnapshotFilePath(id, resolveSnapshotsDir())
+  if (!target) return null
   try {
     const fs = await import('node:fs/promises')
-    const bytes = await fs.readFile(path.join(resolveSnapshotsDir(), `${id}.jpg`))
+    const bytes = await fs.readFile(target)
     return bytes.toString('base64')
   } catch {
     return null
@@ -2256,6 +2614,16 @@ function saveMonitors(): Promise<void> {
   )
 }
 
+/** Fire-and-forget save with throttled error logging (never unhandled). */
+function saveMonitorsSafe(): void {
+  void saveMonitors().catch((err: unknown) => {
+    logThrottled(
+      'saveMonitors',
+      `[vision] failed to save monitors: ${redactLogText(err instanceof Error ? err.message : String(err))}`
+    )
+  })
+}
+
 /** Avisa as UIs (página/overlay) que o conjunto de monitoramentos mudou. */
 function notifyMonitorsChanged(): void {
   bridge?.sendEvent('vision_status', { changedAt: Date.now() })
@@ -2448,7 +2816,12 @@ function ensureCameraTicker(cameraId: string): void {
     if (cameraTickInFlight.has(cameraId)) return
     cameraTickInFlight.add(cameraId)
     void tickCamera(cameraId)
-      .catch(() => { })
+      .catch((err: unknown) => {
+        logThrottled(
+          `tick:${cameraId}`,
+          `[vision] camera tick failed for ${redactCameraUrl(cameraId)}: ${redactLogText(err instanceof Error ? err.message : String(err))}`
+        )
+      })
       .finally(() => {
         cameraTickInFlight.delete(cameraId)
       })
@@ -2682,14 +3055,15 @@ function stopCameraTickerIfIdle(cameraId: string): void {
   if (camera && camera.source === 'webcam' && camera.deviceId) {
     webcamWatches.delete(cameraId)
     stopWebcamStream(cameraId)
-    void hostFetch('/media/camera/stop-watch', {
+    void timedHostFetch('/media/camera/stop-watch', {
       method: 'POST',
       body: JSON.stringify({ deviceId: camera.deviceId })
-    }).catch(() => { })
+    }, 5000, 'stop-watch').catch(() => { })
   }
 }
 
 async function tickCamera(cameraId: string): Promise<void> {
+  const tickStartedAt = Date.now()
   void syncAutomationMonitors().catch(() => { })
   const active = getActiveMonitorsForCamera(cameraId)
   if (active.length === 0) {
@@ -2699,7 +3073,7 @@ async function tickCamera(cameraId: string): Promise<void> {
   const camera = findCamera(cameraId)
   if (!camera) return
 
-  const frame = await getCameraFrame(camera)
+  const frame = await getCameraFrame(camera, { minTs: tickStartedAt })
   if (!frame) return
   const now = Date.now()
   metricFor(cameraId).captureAt = now
@@ -2849,10 +3223,20 @@ export function buildPersistedAlert(
 
 function saveAlertToHistory(alert: PersistedAlert): Promise<void> {
   const task = recordAlert(bridge!, alert).then(() => {
-    trimAlerts(bridge!, 200).catch(() => { })
+    trimAlerts(bridge!, MAX_ALERTS, { maxAgeMs: ALERT_RETENTION_MS }).catch((err: unknown) => {
+      logThrottled(
+        'trimAlerts',
+        `[vision] failed to prune old alerts: ${redactLogText(err instanceof Error ? err.message : String(err))}`
+      )
+    })
   })
   // Uma falha de gravação não pode envenenar a fila dos alertas seguintes.
-  return task.catch(() => { })
+  return task.catch((err: unknown) => {
+    logThrottled(
+      'saveAlertToHistory',
+      `[vision] failed to record alert: ${redactLogText(err instanceof Error ? err.message : String(err))}`
+    )
+  })
 }
 
 async function fireAlert(config: MonitorConfig, alert: import('./vision/triggers').AlertInfo, jpegBase64: string): Promise<void> {
@@ -2996,10 +3380,10 @@ async function stopWebcamWatch(camera: CameraEntry): Promise<void> {
   if (!camera || camera.source !== 'webcam' || !camera.deviceId) return
   webcamWatches.delete(camera.id)
   stopWebcamStream(camera.id)
-  await hostFetch('/media/camera/stop-watch', {
+  await timedHostFetch('/media/camera/stop-watch', {
     method: 'POST',
     body: JSON.stringify({ deviceId: camera.deviceId })
-  }).catch(() => { })
+  }, 5000, 'stop-watch').catch(() => { })
 }
 
 // Stop a watch by its `webcam:<deviceId>` id. After a replug the deviceId can
@@ -3012,10 +3396,10 @@ async function stopWebcamWatchById(cameraId: string): Promise<void> {
   if (!deviceId) return
   webcamWatches.delete(cameraId)
   stopWebcamStream(cameraId)
-  await hostFetch('/media/camera/stop-watch', {
+  await timedHostFetch('/media/camera/stop-watch', {
     method: 'POST',
     body: JSON.stringify({ deviceId })
-  }).catch(() => { })
+  }, 5000, 'stop-watch').catch(() => { })
 }
 
 async function isWebcamOnline(camera: CameraEntry): Promise<boolean> {
@@ -3027,10 +3411,9 @@ async function isWebcamOnline(camera: CameraEntry): Promise<boolean> {
     // cancel() porque só precisamos do status. Antes, cada poll baixava a
     // base64 de TODAS as webcams, saturando o node-core e atrasando até o
     // próprio POST de comando (timeout de 15s na página).
-    const res = await withTimeout(
-      hostFetch(`/media/camera/frame/${encodeURIComponent(camera.deviceId)}?format=binary`, {
-        headers: { Accept: 'image/jpeg' }
-      }),
+    const res = await timedHostFetch(
+      `/media/camera/frame/${encodeURIComponent(camera.deviceId)}?format=binary`,
+      { headers: { Accept: 'image/jpeg' } },
       2000,
       'webcam online check'
     )
@@ -3182,7 +3565,7 @@ async function tryAutoRecoverCameraIp(camera: CameraEntry): Promise<boolean> {
       for (const m of monitors.values()) {
         if (m.config.cameraId === oldId) m.config.cameraId = nextId
       }
-      void saveMonitors()
+      saveMonitorsSafe()
 
       camera.id = nextId
       camera.url = nextUrl
@@ -3351,11 +3734,12 @@ async function ensureWebcamWatch(cameraId: string, fps = 30, force = false): Pro
     // fica preso em "Adicionando" por 30-60s. O start-watch é idempotente no
     // host e re-issued pelos retries do syncWebcamWatches (5s), então falhar
     // rápido aqui não perde nada: a câmera é recuperada no próximo ciclo.
-    await withTimeout(
-      hostFetch('/media/camera/start-watch', {
+    await timedHostFetch(
+      '/media/camera/start-watch',
+      {
         method: 'POST',
         body: JSON.stringify({ deviceId: camera.deviceId, fps })
-      }),
+      },
       START_WATCH_TIMEOUT_MS,
       'start-watch'
     )
@@ -3389,7 +3773,7 @@ async function remapRepluggedWebcamIds(): Promise<void> {
   for (const m of monitors.values()) {
     if (m.config.cameraId === oldId) m.config.cameraId = newId
   }
-  void saveMonitors()
+  saveMonitorsSafe()
 }
 
 /**
@@ -3427,7 +3811,7 @@ async function remapOrphanIpCameraIds(): Promise<void> {
     for (const m of monitors.values()) {
       if (m.config.cameraId === oldId) m.config.cameraId = newId
     }
-    void saveMonitors()
+    saveMonitorsSafe()
   }
 
   // Caso 1: Exatamente 1 câmera IP selecionada sumiu e há exatamente 1 câmera IP cadastrada não-selecionada
@@ -3563,7 +3947,7 @@ async function toolListCameras(args?: { all?: boolean; includeDiscovered?: boole
       online: status[c.id]?.online ?? false,
       monitors: status[c.id]?.monitors ?? 0,
       connecting: status[c.id]?.connecting ?? false,
-      lastError: status[c.id]?.lastError || '',
+      lastError: redactLogText(status[c.id]?.lastError || ''),
       selected: selectedSet.has(c.id)
     })),
     availableWebcams: webcamCache.map((c) => ({
@@ -3900,7 +4284,7 @@ async function toolUpdateMonitoring(args: UpdateMonitoringArgs): Promise<unknown
   if (args.monitorId.startsWith('auto-')) {
     const autoId = args.monitorId.replace('auto-', '')
     try {
-      const res = await hostFetch('/automations')
+      const res = await timedHostFetch('/automations', {}, 10000, 'automations list')
       if (!res.ok) {
         return { ok: false, error: `Falha ao buscar automações (HTTP ${res.status}).` }
       }
@@ -3999,10 +4383,10 @@ async function toolUpdateMonitoring(args: UpdateMonitoringArgs): Promise<unknown
       }
 
       // 4. Salvar no Automation Hub
-      const saveRes = await hostFetch('/automations', {
+      const saveRes = await timedHostFetch('/automations', {
         method: 'POST',
         body: JSON.stringify(auto)
-      })
+      }, 10000, 'automation save')
       if (!saveRes.ok) {
         const errData = await saveRes.json().catch(() => ({}))
         return { ok: false, error: errData.detail || `Falha ao salvar automação (HTTP ${saveRes.status}).` }
@@ -4108,10 +4492,10 @@ async function toolPauseMonitoring(args: { monitorId?: string; all?: boolean }):
     const targetAuto = autoMonitorsCache.find((m) => m.config.id === args.monitorId)
     const camId = targetAuto?.config.cameraId
     try {
-      const res = await hostFetch(`/automations/${autoId}/toggle`, {
+      const res = await timedHostFetch(`/automations/${autoId}/toggle`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled: false })
-      })
+      }, 10000, 'pause automation')
       if (!res.ok) {
         bridge?.log(`[vision] pause_monitoring: toggle failed for automation ${autoId} (HTTP ${res.status})`)
         return { ok: false, error: `Falha ao pausar a automação (HTTP ${res.status}).` }
@@ -4161,10 +4545,10 @@ async function toolResumeMonitoring(args: { monitorId?: string; all?: boolean })
     const targetAuto = autoMonitorsCache.find((m) => m.config.id === args.monitorId)
     const camId = targetAuto?.config.cameraId
     try {
-      const res = await hostFetch(`/automations/${autoId}/toggle`, {
+      const res = await timedHostFetch(`/automations/${autoId}/toggle`, {
         method: 'PATCH',
         body: JSON.stringify({ enabled: true })
-      })
+      }, 10000, 'resume automation')
       if (!res.ok) {
         bridge?.log(`[vision] resume_monitoring: toggle failed for automation ${autoId} (HTTP ${res.status})`)
         return { ok: false, error: `Falha ao retomar a automação (HTTP ${res.status}).` }
@@ -4215,7 +4599,7 @@ async function toolStopMonitoring(args: { monitorId?: string; all?: boolean }): 
     const targetAuto = autoMonitorsCache.find((m) => m.config.id === args.monitorId)
     const camId = targetAuto?.config.cameraId
     try {
-      const res = await hostFetch(`/automations/${autoId}`, { method: 'DELETE' })
+      const res = await timedHostFetch(`/automations/${autoId}`, { method: 'DELETE' }, 10000, 'delete automation')
       if (!res.ok) {
         bridge?.log(`[vision] stop_monitoring: delete failed for automation ${autoId} (HTTP ${res.status})`)
         return { ok: false, error: `Falha ao excluir a automação (HTTP ${res.status}).` }
@@ -4240,7 +4624,7 @@ async function toolStopMonitoring(args: { monitorId?: string; all?: boolean }): 
     for (const autoEntry of autoEntries) {
       const autoId = autoEntry.config.id.replace('auto-', '')
       try {
-        await hostFetch(`/automations/${autoId}`, { method: 'DELETE' })
+        await timedHostFetch(`/automations/${autoId}`, { method: 'DELETE' }, 10000, 'delete automation')
       } catch { }
       if (lastOverlayMonitorId === autoEntry.config.id) {
         bridge?.sendEvent('close_overlay', {})
@@ -4296,7 +4680,7 @@ async function getStatusData(): Promise<
       const connecting =
         camera.source === 'ip' && !online && (mjpegStreams.has(camera.id) || rtspSessions.has(camera.id))
       const lastError =
-        camera.source === 'ip' ? ipConnectState.get(camera.id)?.lastError || '' : ''
+        camera.source === 'ip' ? redactLogText(ipConnectState.get(camera.id)?.lastError || '') : ''
       status[camera.id] = {
         online,
         monitors: active.length,
@@ -4316,10 +4700,9 @@ async function fetchHostActiveTriggers(includeDisabled = true): Promise<any[]> {
   // Authorization (o node-core rejeitava sem sessão) e, sem env, varria
   // portas fixas 8050/8100/8000/8200 — o fallback agora é 8050 (node-core).
   try {
-    const res = await withTimeout(
-      hostFetch(
-        `/automations/active-triggers?provider=${encodeURIComponent(SKILL_ID)}${includeDisabled ? '&include_disabled=true' : ''}`
-      ),
+    const res = await timedHostFetch(
+      `/automations/active-triggers?provider=${encodeURIComponent(SKILL_ID)}${includeDisabled ? '&include_disabled=true' : ''}`,
+      {},
       2500,
       'active-triggers'
     )
@@ -4554,12 +4937,15 @@ async function toolReloadCamera(args: { cameraId?: string; cameraName?: string }
     for (const m of monitors.values()) {
       if (m.config.cameraId === args.cameraId) m.config.cameraId = camera.id
     }
-    void saveMonitors()
+    saveMonitorsSafe()
   }
   reloadingCameras.add(camera.id)
   try {
     if (camera.source === 'ip') {
       stopMjpeg(camera.id)
+      // Garante que o FFmpeg anterior terminou (SIGTERM/SIGKILL + exit)
+      // antes de abrir uma nova sessão RTSP na mesma câmera.
+      await waitForRtspExit(camera.id)
       // A manual reload is an explicit user retry: never let the stale
       // sweeper's rate limit delay it.
       ipLastReconnectTs.delete(camera.id)
@@ -4647,20 +5033,13 @@ async function toolClearCameraCache(args: {
   // Force-kill orphan FFmpeg processes on Windows to free RTSP sockets safely
   try {
     if (process.platform === 'win32') {
-      const { exec } = await import('node:child_process')
       let targetHost = ''
       const hostSource = cleanUrl || (targetCamId?.startsWith('ip:') ? targetCamId.slice(3) : '')
       if (hostSource) {
         targetHost = extractRtspHost(hostSource)
       }
-      const script = buildOrphanFfmpegKillScript(targetHost)
-      await new Promise<void>((resolve) => {
-        exec(
-          `powershell -NoProfile -NonInteractive -EncodedCommand ${encodePowerShellCommand(script)}`,
-          { timeout: 5000, windowsHide: true },
-          () => resolve()
-        )
-      })
+      const script = buildOrphanFfmpegKillScript(escapePowerShellLikePattern(targetHost))
+      await runEncodedPowerShell(script)
     }
   } catch { }
 
@@ -5124,9 +5503,32 @@ async function describeSendActionsSuffix(actions: MonitorAction[] | undefined): 
 // Restore & lifecycle
 // ---------------------------------------------------------------------------
 
+// Poda de retenção na inicialização: remove snapshots vencidos/fora do limite
+// e alertas com mais de 90 dias (ou acima de 200), sem depender de um novo
+// alerta/snapshot para acontecer.
+async function pruneHistoryOnBoot(): Promise<void> {
+  if (!bridge?.collections) return
+  const cfg = await loadConfig().catch(() => ({} as StoredConfig))
+  const maxSnapshots = Math.min(Math.max(Number(cfg.maxSnapshots) || MAX_SNAPSHOTS, 20), 1000)
+  const removedSnapshotIds = await pruneSnapshots(bridge, {
+    maxCount: maxSnapshots,
+    maxAgeMs: resolveSnapshotRetentionMs(cfg.retentionDays)
+  })
+  if (removedSnapshotIds.length > 0) {
+    await deleteSnapshotFiles(removedSnapshotIds)
+  }
+  await trimAlerts(bridge, MAX_ALERTS, { maxAgeMs: ALERT_RETENTION_MS })
+}
+
 async function restoreMonitors(): Promise<void> {
   await syncIpCameras().catch(() => { })
   await remapOrphanIpCameraIds().catch(() => { })
+  await pruneHistoryOnBoot().catch((err: unknown) => {
+    logThrottled(
+      'pruneHistoryOnBoot',
+      `[vision] history prune on startup failed: ${redactLogText(err instanceof Error ? err.message : String(err))}`
+    )
+  })
   const cfg = await loadConfig().catch(() => ({} as StoredConfig))
   // Opening MomAI never resumes with boxes left on: force explicit opt-out
   // before anything can pump for detections. Monitoring still restores below.
@@ -5402,6 +5804,9 @@ const PTZ_FRAME_WAIT_INTERVAL_MS = 250
  * is started for the frame and stopped again afterwards.
  */
 async function capturePtzFrame(camera: CameraEntry): Promise<{ jpegBase64: string } | null> {
+  // Step já terminou quando esta função é chamada: só aceita frame novo,
+  // entregue depois do fim do movimento, nunca o frame anterior ao comando.
+  const stepEndedAt = Date.now()
   const alreadyStreaming =
     mjpegStreams.has(camera.id) ||
     rtspSessions.has(camera.id) ||
@@ -5416,7 +5821,7 @@ async function capturePtzFrame(camera: CameraEntry): Promise<{ jpegBase64: strin
   try {
     await new Promise((resolve) => setTimeout(resolve, PTZ_FRAME_SETTLE_MS))
     for (let i = 0; i < PTZ_FRAME_WAIT_TRIES; i++) {
-      const frame = await getCameraFrame(camera)
+      const frame = await getCameraFrame(camera, { minTs: stepEndedAt })
       if (frame) return frame
       await new Promise((resolve) => setTimeout(resolve, PTZ_FRAME_WAIT_INTERVAL_MS))
     }
@@ -5589,14 +5994,19 @@ let warmupDone: Promise<void> | null = null
 function startWarmup(): Promise<void> {
   if (!warmupDone) {
     logLifecycle('[vision] CV engine warmup started (loading YOLO model)...')
-    warmupDone = warmupEngine().then(
+    let attempt: Promise<void>
+    attempt = warmupEngine().then(
       () => {
         logLifecycle('[vision] CV engine warmup complete (YOLO ready)')
       },
       (err: unknown) => {
         logLifecycleError(`[vision] engine warmup failed: ${err instanceof Error ? err.message : String(err)}`)
+        // Falha não pode cachear a promise resolvida para sempre: libera a
+        // próxima tentativa (o next tick/pump volta a chamar startWarmup).
+        if (warmupDone === attempt) warmupDone = null
       }
     )
+    warmupDone = attempt
   }
   return warmupDone
 }

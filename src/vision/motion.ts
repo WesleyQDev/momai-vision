@@ -9,6 +9,10 @@ export type Sensitivity = 'low' | 'med' | 'high'
 
 const GRID_W = 40
 const GRID_H = 30
+const RGBA_STRIDE = 4
+// Sampling stride inside each block: a 2x2 subsample keeps the signal while
+// cutting the pixel scan by 4x on 1080p/high-resolution inputs.
+const SAMPLE_STEP = 2
 
 const THRESHOLDS: Record<Sensitivity, number> = {
   low: 14,
@@ -30,12 +34,13 @@ export class MotionGate {
 
   /**
    * Returns true when the frame differs from the previous one beyond the
-   * configured sensitivity. Caller feeds grayscale-ish block averages.
+   * configured sensitivity. Caller feeds jpeg-js decoded RGBA pixels
+   * (4 bytes per pixel); alpha is ignored.
    */
-  check(rgb: Uint8Array, width: number, height: number, options: MotionOptions = {}): boolean {
+  check(rgba: Uint8Array, width: number, height: number, options: MotionOptions = {}): boolean {
     const threshold = THRESHOLDS[options.sensitivity || 'med']
     const minArea = options.minArea ?? 3
-    const blocks = this.toGrid(rgb, width, height)
+    const blocks = this.toGrid(rgba, width, height)
     if (!this.baseline) {
       this.baseline = blocks
       return false
@@ -49,7 +54,7 @@ export class MotionGate {
     return changed >= minArea
   }
 
-  private toGrid(rgb: Uint8Array, width: number, height: number): Float32Array {
+  private toGrid(rgba: Uint8Array, width: number, height: number): Float32Array {
     const grid = new Float32Array(GRID_W * GRID_H)
     const bw = Math.max(1, Math.floor(width / GRID_W))
     const bh = Math.max(1, Math.floor(height / GRID_H))
@@ -57,10 +62,14 @@ export class MotionGate {
       for (let gx = 0; gx < GRID_W; gx++) {
         let sum = 0
         let count = 0
-        for (let y = gy * bh; y < (gy + 1) * bh && y < height; y++) {
-          for (let x = gx * bw; x < (gx + 1) * bw && x < width; x++) {
-            const i = (y * width + x) * 3
-            sum += rgb[i] + rgb[i + 1] + rgb[i + 2]
+        const yStart = gy * bh
+        const yEnd = Math.min((gy + 1) * bh, height)
+        const xStart = gx * bw
+        const xEnd = Math.min((gx + 1) * bw, width)
+        for (let y = yStart; y < yEnd; y += SAMPLE_STEP) {
+          for (let x = xStart; x < xEnd; x += SAMPLE_STEP) {
+            const i = (y * width + x) * RGBA_STRIDE
+            sum += rgba[i] + rgba[i + 1] + rgba[i + 2]
             count++
           }
         }

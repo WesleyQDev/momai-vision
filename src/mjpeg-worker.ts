@@ -47,6 +47,14 @@ let bytesReceived = 0
 let fpsTs = 0
 let isDecoding = false
 let hasEmittedFirstFrame = false
+// Geração ativa do loop de stream. `start`/`abort` incrementam este token;
+// qualquer callback/fetch/parse de uma geração antiga é descartado para que
+// um start concorrente nunca deixe dois loops emitindo no mesmo worker.
+let runGeneration = 0
+
+function isCurrentGeneration(generation: number): boolean {
+  return generation === runGeneration
+}
 
 function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   const out = new Uint8Array(a.length + b.length)
@@ -55,7 +63,8 @@ function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
   return out
 }
 
-async function emitLatest(): Promise<void> {
+async function emitLatest(generation: number): Promise<void> {
+  if (!isCurrentGeneration(generation)) return
   emitScheduled = false
   if (!lastFrame) return
   const now = Date.now()
@@ -63,7 +72,7 @@ async function emitLatest(): Promise<void> {
     const wait = lastEmit + MAX_EMIT_INTERVAL - now
     if (wait > 0) {
       emitScheduled = true
-      setTimeout(() => void emitLatest(), wait)
+      setTimeout(() => void emitLatest(generation), wait)
       return
     }
   }
@@ -89,6 +98,10 @@ async function emitLatest(): Promise<void> {
     try {
       const blob = new Blob([frame as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' })
       const bitmap = await createImageBitmap(blob)
+      if (!isCurrentGeneration(generation)) {
+        try { bitmap.close?.() } catch { }
+        return
+      }
       const origW = bitmap.width
       const origH = bitmap.height
       scope.postMessage({ type: 'bitmap', bitmap, origW, origH }, [bitmap])
@@ -96,17 +109,19 @@ async function emitLatest(): Promise<void> {
     } catch {
       // fallback para buffer transferable
     } finally {
-      isDecoding = false
+      if (isCurrentGeneration(generation)) isDecoding = false
     }
   }
 
+  if (!isCurrentGeneration(generation)) return
   const copy = frame.slice().buffer
   scope.postMessage({ type: 'frame', buffer: copy }, [copy])
 }
 
-function parse(buf: Uint8Array): Uint8Array {
+function parse(buf: Uint8Array, generation: number): Uint8Array {
   let idx = indexOfSeq(buf, BOUNDARY)
   while (idx !== -1) {
+    if (!isCurrentGeneration(generation)) return buf
     const after = idx + BOUNDARY.length
     const range = extractJpegFrame(buf, BOUNDARY, HEADER_END, (bytes) => DECODER.decode(bytes), after)
     if (!range) break
@@ -121,10 +136,10 @@ function parse(buf: Uint8Array): Uint8Array {
     if (!emitScheduled && !isDecoding) {
       const now = Date.now()
       if (!hasEmittedFirstFrame || now - lastEmit >= MAX_EMIT_INTERVAL) {
-        void emitLatest()
+        void emitLatest(generation)
       } else {
         emitScheduled = true
-        setTimeout(() => void emitLatest(), MAX_EMIT_INTERVAL - (now - lastEmit))
+        setTimeout(() => void emitLatest(generation), MAX_EMIT_INTERVAL - (now - lastEmit))
       }
     }
     buf = buf.subarray(range.end)
@@ -133,17 +148,14 @@ function parse(buf: Uint8Array): Uint8Array {
   return buf
 }
 
-let isRunning = false
-let activeUrl = ''
-
-async function run(url: string): Promise<void> {
-  activeUrl = url
-  isRunning = true
-  hasEmittedFirstFrame = false
+async function run(url: string, generation: number): Promise<void> {
+  if (!isCurrentGeneration(generation)) return
+  const activeUrl = url
   let failCount = 0
 
-  while (isRunning) {
-    ac = new AbortController()
+  while (isCurrentGeneration(generation)) {
+    const controller = new AbortController()
+    ac = controller
     let sessionActive = true
     let lastFrameTs = Date.now()
 
@@ -151,19 +163,20 @@ async function run(url: string): Promise<void> {
     // Watchdog de inatividade: concede até 12s para o primeiro keyframe da câmera IP
     // (essencial em streams H.265 / HEVC), e 5s entre frames subsequentes.
     const watchdogTimer = setInterval(() => {
-      if (!sessionActive || !isRunning) {
+      if (!sessionActive || !isCurrentGeneration(generation)) {
         clearInterval(watchdogTimer)
         return
       }
       const timeoutMs = hasFirstFrame ? 5000 : 12000
       if (Date.now() - lastFrameTs > timeoutMs) {
         clearInterval(watchdogTimer)
-        try { ac?.abort() } catch {}
+        try { controller.abort() } catch { }
       }
     }, 1500)
 
     try {
-      const res = await fetch(activeUrl, { signal: ac.signal, headers: { Accept: 'image/jpeg' } })
+      const res = await fetch(activeUrl, { signal: controller.signal, headers: { Accept: 'image/jpeg' } })
+      if (!isCurrentGeneration(generation)) break
       if (!res.ok || !res.body) throw new Error(`Mjpeg stream HTTP ${res.status}`)
       const reader = res.body.getReader()
       const chunks: Uint8Array[] = []
@@ -174,6 +187,7 @@ async function run(url: string): Promise<void> {
         let o = 0
         for (const c of chunks) {
           out.set(c, o)
+          o += c.length
         }
         chunks.length = 0
         return out
@@ -183,7 +197,7 @@ async function run(url: string): Promise<void> {
 
       for (;;) {
         const { done, value } = await reader.read()
-        if (done || !isRunning) break
+        if (done || !isCurrentGeneration(generation)) break
         hasFirstFrame = true
         lastFrameTs = Date.now()
         if (value) {
@@ -197,28 +211,30 @@ async function run(url: string): Promise<void> {
         } else {
           joined = pending.length ? concatBytes(pending, flushToU8()) : flushToU8()
         }
-        pending = parse(joined)
+        pending = parse(joined, generation)
         if (pending.length > 5 * 1024 * 1024) {
           pending = new Uint8Array(0)
         }
       }
     } catch (err) {
-      if (!isRunning) break
+      if (!isCurrentGeneration(generation)) break
       const wasReset = isResetRequested
       isResetRequested = false
       if (!wasReset) {
         failCount++
-        scope.postMessage({
-          type: 'error',
-          message: `Reconectando câmera... (${err instanceof Error ? err.message : String(err)})`
-        })
+        if (isCurrentGeneration(generation)) {
+          scope.postMessage({
+            type: 'error',
+            message: `Reconectando câmera... (${err instanceof Error ? err.message : String(err)})`
+          })
+        }
       }
     } finally {
       sessionActive = false
       clearInterval(watchdogTimer)
     }
 
-    if (!isRunning) break
+    if (!isCurrentGeneration(generation)) break
 
     // Backoff de reconexão suave (instantâneo se foi pedido de reset intencional)
     const delay = isResetRequested ? 0 : Math.min(2500, 600 * Math.pow(1.4, Math.min(failCount, 4)))
@@ -232,17 +248,33 @@ async function run(url: string): Promise<void> {
 scope.onmessage = (e: MessageEvent<WorkerIncomingMessage>) => {
   const msg = e.data
   if (msg.type === 'start') {
-    isRunning = false
-    if (ac) ac.abort()
-    void run(String(msg.url || ''))
+    runGeneration++
+    const generation = runGeneration
+    isResetRequested = false
+    if (ac) {
+      try { ac.abort() } catch { }
+    }
+    lastFrame = null
+    currentFrame = null
+    emitScheduled = false
+    isDecoding = false
+    lastEmit = 0
+    frameCount = 0
+    bytesReceived = 0
+    fpsTs = 0
+    hasEmittedFirstFrame = false
+    void run(String(msg.url || ''), generation)
   } else if (msg.type === 'reset') {
     isResetRequested = true
     if (ac) {
-      try { ac.abort() } catch {}
+      try { ac.abort() } catch { }
     }
   } else if (msg.type === 'abort') {
-    isRunning = false
-    if (ac) ac.abort()
+    runGeneration++
+    isResetRequested = false
+    if (ac) {
+      try { ac.abort() } catch { }
+    }
   } else if (msg.type === 'get_frame') {
     if (currentFrame) {
       const copy = currentFrame.slice().buffer
@@ -254,4 +286,3 @@ scope.onmessage = (e: MessageEvent<WorkerIncomingMessage>) => {
 }
 
 scope.postMessage({ type: 'ready' })
-
