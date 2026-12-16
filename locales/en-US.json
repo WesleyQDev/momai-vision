@@ -178,7 +178,11 @@
     "ptzPresets": "Presets",
     "ptzNoPresets": "No presets saved",
     "ptzClose": "Close PTZ",
-    "ptzMoving": "Moving camera..."
+    "ptzMoving": "Moving camera...",
+    "ptzUp": "Up",
+    "ptzDown": "Down",
+    "ptzLeft": "Left",
+    "ptzRight": "Right"
   },
   "monitoring": {
     "title": "Monitoring Rules",
@@ -429,7 +433,9 @@
     "noAlerts": "No recent alerts",
     "openDashboard": "Open Full Dashboard",
     "viewSnapshot": "View Photo",
-    "close": "Close"
+    "close": "Close",
+    "snapshotAlt": "Camera snapshot",
+    "copyDescription": "Copy description"
   },
   "classes": {
     "person": "person",
@@ -577,12 +583,14 @@
       "doubleClickToExpand": "Double-click to open in enlarged mode",
       "noActiveCamera": "No active camera available.",
       "askActivate": "Would you like to activate one now?",
-      "activateAction": "Activate camera"
+      "activateAction": "Activate camera",
+      "noActiveCameraError": "No active camera."
     },
     "lastDetection": {
       "title": "Last detection",
       "loading": "Loading…",
-      "empty": "No detections yet."
+      "empty": "No detections yet.",
+      "imageAlt": "Last detection"
     }
   },
   "pagination": {

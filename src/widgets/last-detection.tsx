@@ -15,7 +15,7 @@ export default function VisionLastDetectionWidget({ isEditing = false }: WidgetP
   return (
     <div className="w-full h-full flex flex-col min-h-0 overflow-hidden">
       {detection.image ? (
-        <img src={detection.image} alt="Last detection" className="w-full flex-1 min-h-0 object-cover" />
+        <img src={detection.image} alt={t('widget.lastDetection.imageAlt')} className="w-full flex-1 min-h-0 object-cover" />
       ) : null}
       <div className="p-2.5 border-t border-border/20 bg-card/80 shrink-0">
         <div className="text-[11px] font-bold text-text truncate">{detection.cameraName}</div>

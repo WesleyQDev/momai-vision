@@ -6,8 +6,14 @@ import { PtzControlCard, getContainingBlockRect, resolveDragPosition } from './P
 describe('PtzControlCard Component', () => {
   const mockSendCommand = vi.fn().mockResolvedValue({ ok: true })
   const mockT = vi.fn((key: string) => {
-    if (key === 'cameras.ptzClose') return 'Fechar PTZ'
-    return key
+    const dict: Record<string, string> = {
+      'cameras.ptzClose': 'Fechar PTZ',
+      'cameras.ptzUp': 'Cima',
+      'cameras.ptzDown': 'Baixo',
+      'cameras.ptzLeft': 'Esquerda',
+      'cameras.ptzRight': 'Direita'
+    }
+    return dict[key] ?? key
   })
 
   beforeEach(() => {
@@ -274,5 +280,163 @@ describe('PtzControlCard Component', () => {
     const closeBtn = screen.getByTitle('Fechar PTZ')
     fireEvent.click(closeBtn)
     expect(mockOnClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('usa as chaves i18n nos titulos do D-pad (sem literais em portugues)', () => {
+    render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={(key: string) => key}
+        sendCommand={mockSendCommand}
+      />
+    )
+
+    expect(screen.getByTitle('cameras.ptzUp')).toBeDefined()
+    expect(screen.getByTitle('cameras.ptzDown')).toBeDefined()
+    expect(screen.getByTitle('cameras.ptzLeft')).toBeDefined()
+    expect(screen.getByTitle('cameras.ptzRight')).toBeDefined()
+    expect(screen.queryByTitle('Cima')).toBeNull()
+  })
+
+  it('usa token semantico de sucesso no indicador, sem bg-emerald', () => {
+    const { container } = render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={mockT}
+        sendCommand={mockSendCommand}
+      />
+    )
+
+    expect(container.innerHTML).not.toContain('bg-emerald-500')
+    expect(container.querySelector('span[style*="--success"]')).toBeTruthy()
+  })
+
+  it('Enter executa um passo curto e o click sintetizado nao duplica', () => {
+    vi.useFakeTimers()
+    render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={mockT}
+        sendCommand={mockSendCommand}
+      />
+    )
+    mockSendCommand.mockClear()
+
+    const btnUp = screen.getByTitle('Cima')
+    fireEvent.keyDown(btnUp, { key: 'Enter' })
+    // O navegador dispara click apos Enter: nao pode mover de novo
+    fireEvent.click(btnUp)
+
+    const moves = mockSendCommand.mock.calls.filter((call) => call[1]?.action === 'move')
+    expect(moves).toHaveLength(1)
+    expect(moves[0][1]).toMatchObject({ direction: 'up', speed: 1.0 })
+
+    vi.advanceTimersByTime(500)
+    expect(mockSendCommand).toHaveBeenCalledWith('control_ptz', {
+      cameraId: 'ip:rtsp://192.168.0.50:554/onvif1',
+      action: 'stop'
+    })
+    vi.useRealTimers()
+  })
+
+  it('Espaco executa um passo curto para a esquerda', () => {
+    vi.useFakeTimers()
+    render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={mockT}
+        sendCommand={mockSendCommand}
+      />
+    )
+    mockSendCommand.mockClear()
+
+    fireEvent.keyDown(screen.getByTitle('Esquerda'), { key: ' ' })
+    expect(mockSendCommand).toHaveBeenCalledWith('control_ptz', {
+      cameraId: 'ip:rtsp://192.168.0.50:554/onvif1',
+      action: 'move',
+      direction: 'left',
+      speed: 1.0
+    })
+
+    vi.advanceTimersByTime(500)
+    vi.useRealTimers()
+  })
+
+  it('click puro executa um passo curto uma unica vez', () => {
+    vi.useFakeTimers()
+    render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={mockT}
+        sendCommand={mockSendCommand}
+      />
+    )
+    mockSendCommand.mockClear()
+
+    const btnDown = screen.getByTitle('Baixo')
+    fireEvent.click(btnDown)
+    fireEvent.click(btnDown)
+
+    const moves = mockSendCommand.mock.calls.filter((call) => call[1]?.action === 'move')
+    expect(moves).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  it('tap por ponteiro seguido de click nao duplica o passo', () => {
+    vi.useFakeTimers()
+    render(
+      <PtzControlCard
+        cameraId="ip:rtsp://192.168.0.50:554/onvif1"
+        cameraName="Câmera Garagem"
+        onClose={vi.fn()}
+        t={mockT}
+        sendCommand={mockSendCommand}
+      />
+    )
+    mockSendCommand.mockClear()
+
+    const btnRight = screen.getByTitle('Direita')
+    fireEvent.pointerDown(btnRight)
+    fireEvent.pointerUp(btnRight)
+    fireEvent.click(btnRight)
+
+    const moves = mockSendCommand.mock.calls.filter((call) => call[1]?.action === 'move')
+    expect(moves).toHaveLength(1)
+    vi.useRealTimers()
+  })
+
+  it('rerender com nova identidade de sendCommand nao envia stop; unmount envia stop uma vez', () => {
+    const sendA = vi.fn().mockResolvedValue({ ok: true })
+    const sendB = vi.fn().mockResolvedValue({ ok: true })
+    const props = {
+      cameraId: 'ip:rtsp://192.168.0.50:554/onvif1',
+      cameraName: 'Câmera Garagem',
+      onClose: vi.fn(),
+      t: mockT
+    }
+    const { rerender, unmount } = render(<PtzControlCard {...props} sendCommand={sendA} />)
+
+    fireEvent.pointerDown(screen.getByTitle('Cima'))
+    sendA.mockClear()
+    sendB.mockClear()
+
+    rerender(<PtzControlCard {...props} sendCommand={sendB} />)
+    expect(sendB.mock.calls.filter((call) => call[1]?.action === 'stop')).toHaveLength(0)
+
+    unmount()
+    expect(sendB).toHaveBeenCalledWith('control_ptz', {
+      cameraId: 'ip:rtsp://192.168.0.50:554/onvif1',
+      action: 'stop'
+    })
   })
 })

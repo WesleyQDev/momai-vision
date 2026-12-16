@@ -9,7 +9,11 @@ vi.mock('../hooks/useI18n', () => ({
       const dict: Record<string, string> = {
         'widget.live.title': 'Visão da Câmera',
         'cameras.ptzControl': 'Controle PTZ',
-        'cameras.ptzClose': 'Fechar PTZ'
+        'cameras.ptzClose': 'Fechar PTZ',
+        'cameras.ptzUp': 'Cima',
+        'cameras.ptzDown': 'Baixo',
+        'cameras.ptzLeft': 'Esquerda',
+        'cameras.ptzRight': 'Direita'
       }
       return dict[key] || key
     }
@@ -171,5 +175,24 @@ describe('VisionLiveWidget — PTZ overlay', () => {
     // A posição mudou
     expect(cardEl.style.left).not.toBe(initialLeft)
     expect(cardEl.style.top).not.toBe(initialTop)
+  })
+
+  it('Enter no D-pad do widget executa passo curto via sendWidgetCommand', async () => {
+    render(<VisionLiveWidget config={{ cameraId: 'ip:192.168.0.50:554' }} />)
+
+    fireEvent.click(screen.getByTitle('Controle PTZ'))
+    await waitFor(() => {
+      expect(screen.getByTitle('Cima')).toBeTruthy()
+    })
+
+    const sdk = getSDK()
+    vi.mocked(sdk.api.post).mockClear()
+
+    fireEvent.keyDown(screen.getByTitle('Cima'), { key: 'Enter' })
+
+    expect(sdk.api.post).toHaveBeenCalledWith('/extensions/momai-vision/command', {
+      toolName: 'control_ptz',
+      args: { cameraId: 'ip:192.168.0.50:554', action: 'move', direction: 'up', speed: 1.0 }
+    })
   })
 })

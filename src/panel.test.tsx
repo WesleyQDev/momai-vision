@@ -98,7 +98,7 @@ describe('VisionAlertCard', () => {
     )
     expect(screen.getByText('Garagem')).toBeTruthy()
     expect(screen.getByText('Movimento detectado')).toBeTruthy()
-    const img = screen.getByAltText('Snapshot') as HTMLImageElement
+    const img = screen.getByAltText('Foto da câmera') as HTMLImageElement
     expect(img.src).toContain('data:image/jpeg;base64,abc')
   })
 
@@ -124,7 +124,7 @@ describe('VisionAlertCard', () => {
     expect(onClose).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('http://127.0.0.1:8000/extensions/momai-vision/command')
+    expect(url).toBe('http://127.0.0.1:8050/extensions/momai-vision/command')
     expect(init.method).toBe('POST')
     expect(init.keepalive).toBe(true)
     expect(JSON.parse(String(init.body))).toEqual({
@@ -132,5 +132,51 @@ describe('VisionAlertCard', () => {
       args: { monitorId: 'mon-9' }
     })
     vi.unstubAllGlobals()
+  })
+
+  it('busca snapshot por sdk.media.url, sem a rota inexistente de snapshot', async () => {
+    const sdk = getSDK()
+    vi.mocked(sdk.api.get).mockClear()
+
+    render(<VisionAlertCard data={{ cameraName: 'Garagem', snapshotId: 'snap-42' }} />)
+
+    const img = (await screen.findByAltText('Foto da câmera')) as HTMLImageElement
+    expect(img.src).toContain('/extensions/momai-vision/storage/snapshots/snap-42.jpg')
+    expect(vi.mocked(sdk.api.get).mock.calls.some((call) => String(call[0]).includes('/snapshot/'))).toBe(false)
+  })
+
+  it('menu de contexto usa o rotulo de copiar descricao (nao common.confirm)', () => {
+    const { container } = render(
+      <VisionAlertCard
+        data={{
+          cameraName: 'Garagem',
+          description: 'Movimento detectado',
+          imageDataUri: 'data:image/jpeg;base64,abc'
+        }}
+      />
+    )
+
+    fireEvent.contextMenu(container.firstElementChild as HTMLElement)
+
+    expect(screen.getByText('Copiar descrição')).toBeTruthy()
+    expect(screen.queryByText('Confirmar')).toBeNull()
+  })
+
+  it('formata data/hora com o locale corrente, nao pt-BR fixo', async () => {
+    localStorage.setItem('momai_locale', 'en-US')
+    try {
+      const ts = new Date(2026, 11, 16, 13, 5).getTime()
+      const { container } = render(
+        <VisionAlertCard
+          data={{ cameraName: 'Garagem', triggeredBy: 'motion', description: 'Movimento', ts }}
+        />
+      )
+      await screen.findAllByText('Garagem')
+      // en-US: 12/16/2026 (pt-BR seria 16/12/2026)
+      expect(container.textContent).toContain('12/16/2026')
+      expect(container.textContent).not.toContain('16/12/2026')
+    } finally {
+      localStorage.removeItem('momai_locale')
+    }
   })
 })

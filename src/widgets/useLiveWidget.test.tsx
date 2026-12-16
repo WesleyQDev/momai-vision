@@ -241,4 +241,72 @@ describe('VisionLiveWidget live stream', () => {
     window.removeEventListener('momai_navigate', navListener)
     window.removeEventListener('momai-vision:open-add-camera', openAddListener)
   })
+
+  it('ignora rename de camera com id apenas parecido (sem matching por includes)', async () => {
+    fetchMock.mockResolvedValue({ ok: true, body: multipartBody() })
+    await renderWidget()
+
+    expect(container.textContent).toContain('USB2.0 PC CAMERA')
+
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('momai-vision:cameras-updated', {
+          detail: { cameraId: 'cam', name: 'Nome Errado' }
+        })
+      )
+      window.dispatchEvent(
+        new CustomEvent('momai-vision:cameras-updated', {
+          detail: { cameraId: 'cam-1-extra', name: 'Outro Nome Errado' }
+        })
+      )
+    })
+
+    expect(container.textContent).toContain('USB2.0 PC CAMERA')
+    expect(container.textContent).not.toContain('Nome Errado')
+    expect(container.textContent).not.toContain('Outro Nome Errado')
+  })
+
+  it('aborta stream acima do teto de buffer e cai para polling sem OOM', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(5 * 1024 * 1024 + 1))
+          controller.close()
+        }
+      })
+    })
+    await renderWidget()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 350))
+    })
+
+    const frameCalls = postMock.mock.calls.filter((call) => (call[1] as any)?.toolName === 'get_frame')
+    // warmup (1) + polling apos o overflow (>=1): o fallback nao trava em erro
+    expect(frameCalls.length).toBeGreaterThanOrEqual(2)
+    expect(container.textContent).not.toContain('stream buffer overflow')
+    expect(drawImage).toHaveBeenCalled()
+  })
+
+  it('watchdog nao cria segundo loop de polling apos falha imediata do stream', async () => {
+    fetchMock.mockRejectedValue(new Error('stream down'))
+    await renderWidget()
+
+    const countFrames = () =>
+      postMock.mock.calls.filter((call) => (call[1] as any)?.toolName === 'get_frame').length
+
+    // Espera passar o watchdog de 4s (que, com o bug, disparava um 2o loop)
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 4800))
+    })
+    const before = countFrames()
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    })
+    const delta = countFrames() - before
+
+    // Loop unico de 1s: ~2 chamadas em 2s. Loop duplicado: >=4.
+    expect(delta).toBeGreaterThanOrEqual(1)
+    expect(delta).toBeLessThanOrEqual(3)
+  }, 20000)
 })

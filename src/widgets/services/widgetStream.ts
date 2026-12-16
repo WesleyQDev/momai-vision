@@ -3,10 +3,14 @@ import { getSDK } from 'momai:sdk'
 const EXT_COMMAND = '/extensions/momai-vision/command'
 const EXT_ID = 'momai-vision'
 
-async function postCommand(toolName: string, args: Record<string, unknown> = {}): Promise<any> {
+/**
+ * Unico servico tipado de comandos dos widgets: `visionWidgets` importa daqui
+ * em vez de duplicar o POST para `/extensions/momai-vision/command`.
+ */
+export async function postCommand<T = any>(toolName: string, args: Record<string, unknown> = {}): Promise<T> {
   const sdk = getSDK()
   const res = await sdk.api.post(EXT_COMMAND, { toolName, args })
-  return (res as any)?.data ?? res
+  return ((res as any)?.data ?? res) as T
 }
 
 /**
@@ -21,7 +25,7 @@ export function buildWidgetStreamUrl(cameraId: string, nonce: string | number): 
       ? (window as unknown as { api?: { getApiBaseUrl?: () => string; getSessionToken?: () => string } })
       : undefined
   const api = scope?.api
-  let base = 'http://127.0.0.1:8000'
+  let base = 'http://127.0.0.1:8050'
   let token = ''
   try {
     base = api?.getApiBaseUrl?.() || base
@@ -59,12 +63,9 @@ export async function fetchWidgetCameraName(cameraId: string): Promise<string> {
   // 2. Fetch from backend list_cameras
   const data = await postCommand('list_cameras', {})
   const list: any[] = data?.cameras ?? []
-  const found = list.find((entry) => {
-    if (normalizeCameraId(entry?.id) === target) return true
-    const entryId = normalizeCameraId(entry?.id)
-    if (entryId !== '' && target !== '' && (entryId.includes(target) || target.includes(entryId))) return true
-    return false
-  })
+  // Comparacao exata normalizada (sem includes: match parcial escolhia a
+  // camera errada quando um id era prefixo do outro)
+  const found = target ? list.find((entry) => normalizeCameraId(entry?.id) === target) : undefined
   const name = String(found?.name ?? found?.label ?? '').trim()
   // Never fall back to the IP/URL itself: return '' so callers use a generic title.
   if (name === '' || normalizeCameraId(name) === target) return ''
@@ -100,13 +101,7 @@ export async function fetchWidgetCameraStatus(cameraId: string): Promise<WidgetC
   const data = await postCommand('list_cameras', {}).catch(() => null)
   const list: any[] = data?.cameras ?? []
   const hasAnyCamera = list.length > 0
-  const found = list.find((entry) => {
-    if (!target) return false
-    if (normalizeCameraId(entry?.id) === target) return true
-    const entryId = normalizeCameraId(entry?.id)
-    if (entryId !== '' && target !== '' && (entryId.includes(target) || target.includes(entryId))) return true
-    return false
-  })
+  const found = target ? list.find((entry) => normalizeCameraId(entry?.id) === target) : undefined
 
   if (found) {
     const foundName = String(found?.name ?? found?.label ?? '').trim()
@@ -127,18 +122,38 @@ export async function fetchWidgetCameraStatus(cameraId: string): Promise<WidgetC
   }
 }
 
+async function fetchRawFrameJpeg(cameraId: string): Promise<string> {
+  const data = await postCommand('get_frame', { cameraId })
+  if (data && (data as any).ok === false) {
+    throw new Error(String((data as any).error || 'Frame failed.'))
+  }
+  return String((data as any)?.jpegBase64 ?? '')
+}
+
 /**
  * Lightweight latest frame (no snapshot saved, no chat message), used to
  * validate the camera and as a fallback when the MJPEG stream isDown.
  */
 export async function fetchWidgetFrame(cameraId: string): Promise<{ image: string }> {
-  const data = await postCommand('get_frame', { cameraId })
-  if (data && (data as any).ok === false) {
-    throw new Error(String((data as any).error || 'Frame failed.'))
-  }
-  const jpeg = String((data as any)?.jpegBase64 ?? '')
+  const jpeg = await fetchRawFrameJpeg(cameraId)
   if (jpeg === '') throw new Error('no frame available')
   return { image: `data:image/jpeg;base64,${jpeg}` }
+}
+
+/**
+ * Frame capturado pelo widget com nome resolvido (implementacao canonica;
+ * `visionWidgets` apenas re-exporta). Diferente de `fetchWidgetFrame`,
+ * devolve imagem vazia quando o backend ainda nao tem frame, em vez de lancar.
+ */
+export async function captureWidgetFrame(cameraId: string): Promise<{ image: string; cameraName: string }> {
+  const jpeg = await fetchRawFrameJpeg(cameraId)
+  const list = await postCommand('list_cameras', {}).catch(() => null)
+  const target = normalizeCameraId(cameraId)
+  const found = (((list as any)?.cameras ?? []) as any[]).find((entry) => normalizeCameraId(entry?.id) === target)
+  return {
+    image: jpeg ? `data:image/jpeg;base64,${jpeg}` : '',
+    cameraName: String(found?.name ?? cameraId ?? '')
+  }
 }
 
 export async function sendWidgetCommand(toolName: string, args: Record<string, unknown> = {}): Promise<any> {

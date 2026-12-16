@@ -178,7 +178,11 @@
     "ptzPresets": "Ubicaciones",
     "ptzNoPresets": "Sin ubicaciones guardadas",
     "ptzClose": "Cerrar PTZ",
-    "ptzMoving": "Moviendo cámara..."
+    "ptzMoving": "Moviendo cámara...",
+    "ptzUp": "Arriba",
+    "ptzDown": "Abajo",
+    "ptzLeft": "Izquierda",
+    "ptzRight": "Derecha"
   },
   "monitoring": {
     "title": "Reglas de Monitoreo",
@@ -429,7 +433,9 @@
     "noAlerts": "Ninguna alerta reciente",
     "openDashboard": "Abrir Panel Completo",
     "viewSnapshot": "Ver Foto",
-    "close": "Cerrar"
+    "close": "Cerrar",
+    "snapshotAlt": "Foto de la cámara",
+    "copyDescription": "Copiar descripción"
   },
   "classes": {
     "person": "persona",
@@ -577,12 +583,14 @@
       "doubleClickToExpand": "Doble clic para abrir en modo ampliado",
       "noActiveCamera": "No hay ninguna cámara activa.",
       "askActivate": "¿Desea activar una cámara ahora?",
-      "activateAction": "Activar cámara"
+      "activateAction": "Activar cámara",
+      "noActiveCameraError": "Ninguna cámara activa."
     },
     "lastDetection": {
       "title": "Última detección",
       "loading": "Cargando…",
-      "empty": "Sin detecciones."
+      "empty": "Sin detecciones.",
+      "imageAlt": "Última detección"
     }
   },
   "pagination": {

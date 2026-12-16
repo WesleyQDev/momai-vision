@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { extractJpegFrame, indexOfSeq } from '../../vision/mjpeg-parse'
+import { useI18n } from '../../hooks/useI18n'
 import {
   buildWidgetStreamUrl,
   fetchWidgetCameraName,
@@ -11,7 +12,7 @@ export type LiveStatus = 'idle' | 'connecting' | 'live' | 'polling' | 'error'
 
 export function isNoActiveCameraError(error?: string): boolean {
   if (!error) return false
-  return /unknown camera|não está selecionada|nenhuma câmera|no camera/i.test(error)
+  return /unknown camera|não está selecionada|nenhuma câmera|no camera|no active camera|ninguna cámara|aucune caméra|nessuna telecamera|keine aktive kamera/i.test(error)
 }
 
 export interface LiveState {
@@ -28,6 +29,9 @@ const DRAW_THROTTLE_MS = 100
 const STREAM_WATCHDOG_MS = 4000
 const POLL_MS = 1000
 const MAX_POLL_FAILURES = 5
+// Teto do buffer MJPEG pendente (SEC-09): stream sem fronteira valida nao
+// pode acumular bytes sem limite ate estourar a memoria da webview.
+export const MAX_STREAM_PENDING_BYTES = 5 * 1024 * 1024
 
 function drawToCanvas(
   canvas: HTMLCanvasElement | null,
@@ -77,6 +81,9 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
   const [isNoActive, setIsNoActive] = useState(false)
   const [retryToken, setRetryToken] = useState(0)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const { t } = useI18n()
+  const tRef = useRef(t)
+  tRef.current = t
 
   const retry = useCallback(() => {
     setIsNoActive(false)
@@ -150,9 +157,9 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
 
     const isTargetCamera = (targetId?: string) => {
       if (!targetId) return false
-      const normTarget = targetId.toLowerCase().replace(/^ip:/, '').replace(/\/+$/, '')
-      const normCam = currentCameraId.toLowerCase().replace(/^ip:/, '').replace(/\/+$/, '')
-      return normTarget === normCam || normTarget.includes(normCam) || normCam.includes(normTarget)
+      const normTarget = targetId.trim().toLowerCase().replace(/^ip:/, '').replace(/\/+$/, '')
+      const normCam = currentCameraId.trim().toLowerCase().replace(/^ip:/, '').replace(/\/+$/, '')
+      return normTarget === normCam
     }
 
     const onUpdate = (e: Event) => {
@@ -188,6 +195,8 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
     const onCancel = (fn: () => void) => {
       aborters.push(fn)
     }
+    let watchdogTimer: ReturnType<typeof setTimeout> | null = null
+    let pollingStarted = false
 
     async function run(): Promise<void> {
       setStatus('connecting')
@@ -203,7 +212,7 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
         if (!camStatus.hasAnyCamera) {
           setIsNoActive(true)
           setActiveCameraId('')
-          setError('Nenhuma câmera ativa.')
+          setError(tRef.current('widget.live.noActiveCameraError'))
           setStatus('error')
           return
         }
@@ -224,7 +233,7 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
         if (!targetId) {
           setIsNoActive(true)
           setActiveCameraId('')
-          setError('Nenhuma câmera ativa.')
+          setError(tRef.current('widget.live.noActiveCameraError'))
           setStatus('error')
           return
         }
@@ -233,7 +242,7 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
       if (!targetId) {
         setIsNoActive(true)
         setActiveCameraId('')
-        setError('Nenhuma câmera ativa.')
+        setError(tRef.current('widget.live.noActiveCameraError'))
         setStatus('error')
         return
       }
@@ -339,10 +348,14 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
         void drawQueued()
       }
 
-      const watchdog = setTimeout(() => {
+      watchdogTimer = setTimeout(() => {
+        watchdogTimer = null
         if (!cancelled && !gotFrame) startPolling(targetId)
       }, STREAM_WATCHDOG_MS)
-      onCancel(() => clearTimeout(watchdog))
+      onCancel(() => {
+        if (watchdogTimer) clearTimeout(watchdogTimer)
+        watchdogTimer = null
+      })
 
       try {
         const res = await fetch(url, { signal: aborter.signal })
@@ -351,6 +364,12 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
         for (;;) {
           const { done, value } = await reader.read()
           if (done || cancelled) break
+          if (pending.length + value.length > MAX_STREAM_PENDING_BYTES) {
+            try {
+              aborter.abort()
+            } catch {}
+            throw new Error('stream buffer overflow')
+          }
           const chunk = new Uint8Array(pending.length + value.length)
           chunk.set(pending)
           chunk.set(value, pending.length)
@@ -381,7 +400,14 @@ export function useLiveWidget(requestedCameraId: string, isEditing: boolean): Li
     }
 
     function startPolling(pollTargetId: string): void {
-      if (cancelled) return
+      if (cancelled || pollingStarted) return
+      pollingStarted = true
+      // Limpa o watchdog: sem isso ele dispararia um segundo loop permanente
+      // quando o catch do stream ja iniciou o polling antes dos 4s
+      if (watchdogTimer) {
+        clearTimeout(watchdogTimer)
+        watchdogTimer = null
+      }
       setStatus('polling')
       let failures = 0
       let timer: ReturnType<typeof setTimeout> | null = null
