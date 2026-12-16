@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getSDK } from 'momai:sdk'
 import { useI18n } from '../hooks/useI18n'
@@ -14,7 +14,6 @@ import {
   resolveRtspCodec,
   type RtspCodec
 } from '../vision/rtsp'
-import { extractRtspHost } from '../vision/freeze-recovery'
 
 const sdk = getSDK()
 const EXT_ID = 'momai-vision'
@@ -42,9 +41,11 @@ export interface AddCameraModalProps {
   sendCommand?: <T = unknown>(toolName: string, args?: Record<string, unknown>) => Promise<T>
 }
 
-interface StoredCameraCredential {
+interface StoredCredentialInfoResponse {
+  ok?: boolean
   username?: string
-  password?: string
+  hasPassword?: boolean
+  hasCredential?: boolean
 }
 
 type HelpTopic = 'udp' | 'tcp' | 'economy' | 'previewWidth' | 'codec' | null
@@ -74,46 +75,26 @@ async function defaultCommand<T = unknown>(toolName: string, args: Record<string
   }
 }
 
-function getStoredCameraCredentialsMap(): Record<string, StoredCameraCredential> {
+/** Removes legacy plaintext credentials persisted by older versions. */
+function sanitizeStoredCredentialData(): void {
   try {
-    if (typeof localStorage === 'undefined') return {}
-    const raw = localStorage.getItem(`${EXT_ID}:camera-credentials-map`)
-    return raw ? (JSON.parse(raw) as Record<string, StoredCameraCredential>) : {}
-  } catch {
-    return {}
-  }
-}
-
-function saveStoredCameraCredential(url: string, cred: StoredCameraCredential): void {
-  try {
-    if (typeof localStorage === 'undefined' || !url) return
-    const clean = parseCameraAuth(url).cleanUrl.trim()
-    const host = extractRtspHost(clean)
-    const map = getStoredCameraCredentialsMap()
-    if (clean) map[clean] = cred
-    if (host) map[host] = cred
-    localStorage.setItem(`${EXT_ID}:camera-credentials-map`, JSON.stringify(map))
-  } catch { }
-}
-
-function findStoredCameraCredential(url: string): StoredCameraCredential | null {
-  try {
-    if (!url) return null
-    const clean = parseCameraAuth(url).cleanUrl.trim()
-    const host = extractRtspHost(clean)
-    const map = getStoredCameraCredentialsMap()
-    if (clean && map[clean]) return map[clean]
-    if (host && map[host]) return map[host]
-    if (host) {
-      for (const [k, v] of Object.entries(map)) {
-        if (k.includes(`://${host}:`) || k.includes(`://${host}/`) || k === host) {
-          return v
-        }
-      }
+    if (typeof localStorage === 'undefined') return
+    localStorage.removeItem(`${EXT_ID}:camera-credentials-map`)
+    const raw = localStorage.getItem(`${EXT_ID}:camera-defaults`)
+    if (!raw) return
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      localStorage.removeItem(`${EXT_ID}:camera-defaults`)
+      return
     }
-    return null
+    if ('password' in parsed) {
+      delete parsed.password
+      localStorage.setItem(`${EXT_ID}:camera-defaults`, JSON.stringify(parsed))
+    }
   } catch {
-    return null
+    try {
+      localStorage.removeItem(`${EXT_ID}:camera-defaults`)
+    } catch { }
   }
 }
 
@@ -401,6 +382,8 @@ export function AddCameraModal({
   const [ipName, setIpName] = useState('')
   const [ipUsername, setIpUsername] = useState('admin')
   const [ipPassword, setIpPassword] = useState('')
+  const [hasStoredPassword, setHasStoredPassword] = useState(false)
+  const credentialLookupSeq = useRef(0)
   const [showPassword, setShowPassword] = useState(false)
   const [ipTransport, setIpTransport] = useState<'tcp' | 'udp'>('udp')
   const [ipPreviewWidth, setIpPreviewWidth] = useState<number>(PREVIEW_WIDTH_DEFAULT)
@@ -470,6 +453,32 @@ export function AddCameraModal({
     [selectedCameraIds]
   )
 
+  const loadStoredCredentialInfo = useCallback(
+    async (rawUrl: string): Promise<void> => {
+      const seq = ++credentialLookupSeq.current
+      const target = rawUrl.trim()
+      if (!target) {
+        setHasStoredPassword(false)
+        return
+      }
+      try {
+        const res = await runCommand<StoredCredentialInfoResponse>('get_camera_credentials', {
+          url: target
+        })
+        if (seq !== credentialLookupSeq.current) return
+        if (!res?.ok) {
+          setHasStoredPassword(false)
+          return
+        }
+        if (res.username) setIpUsername(res.username)
+        setHasStoredPassword(Boolean(res.hasPassword ?? res.hasCredential))
+      } catch {
+        if (seq === credentialLookupSeq.current) setHasStoredPassword(false)
+      }
+    },
+    [runCommand]
+  )
+
   const handleSelectDiscoveredCamera = async (url: string) => {
     if (!url) {
       setSelectedDiscoveredUrl('')
@@ -524,31 +533,16 @@ export function AddCameraModal({
 
     if (parsed.password) {
       setIpPassword(parsed.password)
+      credentialLookupSeq.current += 1
+      setHasStoredPassword(false)
       return
     }
 
-    if (rememberCredentials) {
-      const localCred = findStoredCameraCredential(url) || findStoredCameraCredential(cleanUrl)
-      if (localCred && (localCred.password !== undefined || localCred.username)) {
-        if (localCred.username) setIpUsername(localCred.username)
-        setIpPassword(localCred.password || '')
-        return
-      }
-
-      try {
-        const res = await runCommand<{ ok?: boolean; username?: string; password?: string }>(
-          'get_camera_credentials',
-          { url: cleanUrl }
-        )
-        if (res?.ok) {
-          if (res.username) setIpUsername(res.username)
-          setIpPassword(res.password || '')
-          return
-        }
-      } catch { }
-    }
-
     setIpPassword('')
+    setHasStoredPassword(false)
+    if (rememberCredentials) {
+      await loadStoredCredentialInfo(cleanUrl)
+    }
   }
 
   // Reset the pending selection every time the modal (re)opens, so a
@@ -567,6 +561,10 @@ export function AddCameraModal({
     setShowPassword(false)
     setIpUrl('')
     setIpName('')
+    setIpPassword('')
+    setHasStoredPassword(false)
+    credentialLookupSeq.current += 1
+    sanitizeStoredCredentialData()
 
     try {
       localStorage.removeItem(`${EXT_ID}:ip-draft`)
@@ -574,7 +572,6 @@ export function AddCameraModal({
       const saved = raw
         ? (JSON.parse(raw) as {
             username?: unknown
-            password?: unknown
             url?: unknown
             transport?: unknown
             previewWidth?: unknown
@@ -584,24 +581,17 @@ export function AddCameraModal({
           })
         : null
       if (saved && saved.remember) {
-        setIpUsername(typeof saved.username === 'string' && saved.username.trim() ? saved.username.trim() : 'admin')
-        setIpPassword(typeof saved.password === 'string' ? saved.password : '')
+        const savedUsername =
+          typeof saved.username === 'string' && saved.username.trim() ? saved.username.trim() : 'admin'
+        setIpUsername(savedUsername)
+        setIpPassword('')
         setIpTransport(saved.transport === 'tcp' ? 'tcp' : 'udp')
         setIpPreviewWidth(resolvePreviewWidth(saved.previewWidth))
         setIpCodec(resolveRtspCodec(saved.codec))
         setIpEconomyMode(resolveEconomyMode(saved.economyMode))
         setRememberCredentials(true)
         if (typeof saved.url === 'string' && saved.url) {
-          void runCommand<{ ok?: boolean; username?: string; password?: string }>('get_camera_credentials', {
-            url: saved.url
-          })
-            .then((res) => {
-              if (res?.ok) {
-                if (res.username) setIpUsername(res.username)
-                if (res.password) setIpPassword(res.password)
-              }
-            })
-            .catch(() => { })
+          void loadStoredCredentialInfo(saved.url)
         }
         return
       }
@@ -609,6 +599,7 @@ export function AddCameraModal({
 
     setIpUsername('admin')
     setIpPassword('')
+    setHasStoredPassword(false)
     setIpTransport('udp')
     setIpPreviewWidth(PREVIEW_WIDTH_DEFAULT)
     setIpCodec(RTSP_CODEC_DEFAULT)
@@ -647,7 +638,6 @@ export function AddCameraModal({
   const persistCameraDefaults = (
     defaults: {
       username?: string
-      password?: string
       url?: string
       transport?: 'tcp' | 'udp'
       previewWidth?: number
@@ -659,7 +649,11 @@ export function AddCameraModal({
     try {
       if (typeof localStorage === 'undefined') return
       if (defaults && defaults.remember) {
-        localStorage.setItem(`${EXT_ID}:camera-defaults`, JSON.stringify(defaults))
+        const { username, url, transport, previewWidth, codec, economyMode, remember } = defaults
+        localStorage.setItem(
+          `${EXT_ID}:camera-defaults`,
+          JSON.stringify({ username, url, transport, previewWidth, codec, economyMode, remember })
+        )
       } else {
         localStorage.removeItem(`${EXT_ID}:camera-defaults`)
       }
@@ -670,23 +664,21 @@ export function AddCameraModal({
   const handleToggleRememberCredentials = (checked: boolean) => {
     setRememberCredentials(checked)
     if (checked) {
-      if (ipUrl.trim()) {
-        saveStoredCameraCredential(ipUrl.trim(), {
-          username: ipUsername,
-          password: ipPassword
-        })
-      }
       persistCameraDefaults({
         username: ipUsername,
-        password: ipPassword,
         url: ipUrl.trim() ? parseCameraAuth(ipUrl.trim()).cleanUrl : undefined,
         transport: ipTransport,
         previewWidth: ipPreviewWidth,
         codec: ipCodec,
         remember: true
       })
+      if (ipUrl.trim()) {
+        void loadStoredCredentialInfo(parseCameraAuth(ipUrl.trim()).cleanUrl)
+      }
     } else {
       persistCameraDefaults(null)
+      credentialLookupSeq.current += 1
+      setHasStoredPassword(false)
       try {
         if (typeof localStorage !== 'undefined') {
           localStorage.removeItem(`${EXT_ID}:camera-credentials-map`)
@@ -698,15 +690,8 @@ export function AddCameraModal({
   const handleUsernameChange = (val: string) => {
     setIpUsername(val)
     if (rememberCredentials) {
-      if (ipUrl.trim()) {
-        saveStoredCameraCredential(ipUrl.trim(), {
-          username: val,
-          password: ipPassword
-        })
-      }
       persistCameraDefaults({
         username: val,
-        password: ipPassword,
         url: ipUrl.trim() ? parseCameraAuth(ipUrl.trim()).cleanUrl : undefined,
         transport: ipTransport,
         previewWidth: ipPreviewWidth,
@@ -719,15 +704,8 @@ export function AddCameraModal({
   const handlePasswordChange = (val: string) => {
     setIpPassword(val)
     if (rememberCredentials) {
-      if (ipUrl.trim()) {
-        saveStoredCameraCredential(ipUrl.trim(), {
-          username: ipUsername,
-          password: val
-        })
-      }
       persistCameraDefaults({
         username: ipUsername,
-        password: val,
         url: ipUrl.trim() ? parseCameraAuth(ipUrl.trim()).cleanUrl : undefined,
         transport: ipTransport,
         previewWidth: ipPreviewWidth,
@@ -770,7 +748,9 @@ export function AddCameraModal({
     return {
       name: ipName.trim() || t('cameras.defaultIpName'),
       url: cleanUrl,
-      ...(password ? { username, password } : {}),
+      ...(password || (rememberCredentials && (username || hasStoredPassword))
+        ? { username, ...(password ? { password } : {}) }
+        : {}),
       transport: ipTransport,
       previewWidth: ipPreviewWidth,
       ...(ipCodec !== 'h264' ? { codec: ipCodec } : {}),
@@ -784,14 +764,8 @@ export function AddCameraModal({
     if (rememberCredentials) {
       const parsed = parseCameraAuth(ipUrl.trim())
       const username = (ipUsername.trim() || parsed.username || 'admin').trim()
-      const password = ipPassword || parsed.password
-      saveStoredCameraCredential(stagedDraft.url, {
-        username,
-        password: password || ipPassword
-      })
       persistCameraDefaults({
         username,
-        password: password || ipPassword,
         url: stagedDraft.url,
         transport: ipTransport,
         previewWidth: ipPreviewWidth,
@@ -805,6 +779,8 @@ export function AddCameraModal({
     setIpName('')
     setSelectedDiscoveredUrl('')
     setIpPassword('')
+    setHasStoredPassword(false)
+    credentialLookupSeq.current += 1
     setModalError(null)
   }
 
@@ -861,14 +837,8 @@ export function AddCameraModal({
       if (rememberCredentials) {
         const parsed = parseCameraAuth(ipUrl.trim())
         const username = (ipUsername.trim() || parsed.username || 'admin').trim()
-        const password = ipPassword || parsed.password
-        saveStoredCameraCredential(draftItem.url, {
-          username,
-          password: password || ipPassword
-        })
         persistCameraDefaults({
           username,
-          password: password || ipPassword,
           url: draftItem.url,
           transport: ipTransport,
           previewWidth: ipPreviewWidth,
@@ -1151,6 +1121,8 @@ export function AddCameraModal({
                       value={ipUrl}
                       onChange={(e) => {
                         const val = e.target.value
+                        credentialLookupSeq.current += 1
+                        setHasStoredPassword(false)
                         if (val.includes('@')) {
                           const parsed = parseCameraAuth(val)
                           setIpUrl(parsed.cleanUrl)
@@ -1173,11 +1145,7 @@ export function AddCameraModal({
                         if (ipUrl.trim()) {
                           const cleanUrl = parseCameraAuth(ipUrl.trim()).cleanUrl
                           if (rememberCredentials) {
-                            const localCred = findStoredCameraCredential(cleanUrl)
-                            if (localCred && (localCred.password || localCred.username)) {
-                              if (localCred.username) setIpUsername(localCred.username)
-                              if (localCred.password) setIpPassword(localCred.password)
-                            }
+                            void loadStoredCredentialInfo(cleanUrl)
                           }
                           if (!ipName.trim()) {
                             const cleanId = `ip:${cleanUrl}`
@@ -1242,9 +1210,16 @@ export function AddCameraModal({
                     </div>
 
                     <div>
-                      <label htmlFor="vision-ip-password" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.passwordLabel')}
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label htmlFor="vision-ip-password" className="block text-[11px] font-medium text-text-muted">
+                          {t('cameras.addModal.passwordLabel')}
+                        </label>
+                        {hasStoredPassword && !ipPassword ? (
+                          <span className="text-[10px] font-normal text-text-muted">
+                            {t('monitoring.prefilled').trim()}
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="relative">
                         <input
                           id="vision-ip-password"
