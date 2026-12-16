@@ -11,7 +11,10 @@ import {
   saveAlerts,
   trimAlerts,
   clearAlerts,
-  deleteAlertsWhere
+  deleteAlertsWhere,
+  ALERT_RETENTION_MS,
+  resolveSnapshotRetentionDays,
+  resolveSnapshotRetentionMs
 } from './snapshots-store'
 
 function stubBridge(options: { declared?: string[]; legacy?: Record<string, any> } = {}) {
@@ -75,6 +78,19 @@ function stubBridge(options: { declared?: string[]; legacy?: Record<string, any>
 const snap = { id: 's1', cameraId: 'cam1', ts: 1000 }
 const alert = { cameraId: 'cam1', ts: 2000, className: 'person' }
 
+describe('retention policy', () => {
+  it('defaults snapshot retention to 7 days and clamps to 1-90', () => {
+    expect(resolveSnapshotRetentionDays(undefined)).toBe(7)
+    expect(resolveSnapshotRetentionDays(0)).toBe(7)
+    expect(resolveSnapshotRetentionDays(-2)).toBe(1)
+    expect(resolveSnapshotRetentionDays(1)).toBe(1)
+    expect(resolveSnapshotRetentionDays(30)).toBe(30)
+    expect(resolveSnapshotRetentionDays(90)).toBe(90)
+    expect(resolveSnapshotRetentionDays(500)).toBe(90)
+    expect(resolveSnapshotRetentionMs(7)).toBe(7 * 24 * 60 * 60 * 1000)
+  })
+})
+
 describe('snapshots collection', () => {
   it('records one row per snapshot without rewriting an index', async () => {
     const { bridge, tables } = stubBridge()
@@ -133,10 +149,37 @@ describe('alerts collection', () => {
 
   it('trims alerts to the newest keepN rows', async () => {
     const { bridge, tables } = stubBridge()
-    await recordAlert(bridge as any, alert)
-    await recordAlert(bridge as any, { ...alert, ts: 2001 })
+    const now = Date.now()
+    await recordAlert(bridge as any, { ...alert, ts: now - 2000 })
+    await recordAlert(bridge as any, { ...alert, ts: now - 1000 })
     await expect(trimAlerts(bridge as any, 1)).resolves.toBe(1)
     expect(tables.get(ALERTS_COLLECTION)).toHaveLength(1)
+  })
+
+  it('prunes alerts older than 90 days by default', async () => {
+    const { bridge, tables } = stubBridge()
+    const now = Date.now()
+    await recordAlert(bridge as any, { ...alert, ts: now - ALERT_RETENTION_MS - 1000 })
+    await recordAlert(bridge as any, { ...alert, ts: now - ALERT_RETENTION_MS + 60_000 })
+    await expect(trimAlerts(bridge as any, 200, { now })).resolves.toBe(1)
+    expect(tables.get(ALERTS_COLLECTION)).toHaveLength(1)
+    expect((tables.get(ALERTS_COLLECTION) || [])[0].ts).toBeGreaterThan(now - ALERT_RETENTION_MS)
+  })
+
+  it('applies both age and count limits together', async () => {
+    const { bridge, tables } = stubBridge()
+    const now = Date.now()
+    const times = [
+      now - 5 * ALERT_RETENTION_MS,
+      now - 4000,
+      now - 3000,
+      now - 2000,
+      now - 1000
+    ]
+    for (const ts of times) await recordAlert(bridge as any, { ...alert, ts })
+    // 1 expired by age + 1 over keepN=3 => 2 removed
+    await expect(trimAlerts(bridge as any, 3, { now })).resolves.toBe(2)
+    expect(tables.get(ALERTS_COLLECTION)).toHaveLength(3)
   })
 
   it('clears all alerts and deletes by predicate', async () => {

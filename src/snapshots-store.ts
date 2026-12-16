@@ -6,8 +6,26 @@
 
 export const SNAPSHOTS_COLLECTION = 'snapshots'
 export const ALERTS_COLLECTION = 'alerts'
+export const DEFAULT_SNAPSHOT_RETENTION_DAYS = 7
+export const MIN_SNAPSHOT_RETENTION_DAYS = 1
+export const MAX_SNAPSHOT_RETENTION_DAYS = 90
+export const ALERT_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
+export const MAX_ALERTS = 200
+const DAY_MS = 24 * 60 * 60 * 1000
 const LEGACY_SNAPSHOTS_KEY = 'snapshots_index'
 const LEGACY_ALERTS_KEY = 'alerts_history'
+
+/** Normalizes the configured snapshot retention (days) to 1-90, default 7. */
+export function resolveSnapshotRetentionDays(days: unknown): number {
+  const value = Number(days)
+  if (!Number.isFinite(value) || value === 0) return DEFAULT_SNAPSHOT_RETENTION_DAYS
+  return Math.min(Math.max(value, MIN_SNAPSHOT_RETENTION_DAYS), MAX_SNAPSHOT_RETENTION_DAYS)
+}
+
+/** Snapshot max-age in ms from the configured retention days (default 7, clamp 1-90). */
+export function resolveSnapshotRetentionMs(days: unknown): number {
+  return resolveSnapshotRetentionDays(days) * DAY_MS
+}
 
 export interface SnapshotRecord {
   id: string
@@ -188,14 +206,33 @@ export async function saveAlerts(bridge: CollectionBridge, alerts: any[]): Promi
   }
 }
 
-/** Keeps the newest keepN alerts, dropping older rows. */
-export async function trimAlerts(bridge: CollectionBridge, keepN: number): Promise<number> {
+/**
+ * Keeps the newest keepN alerts and drops rows older than maxAgeMs (default
+ * 90 days, matching the manifest retention contract).
+ */
+export async function trimAlerts(
+  bridge: CollectionBridge,
+  keepN: number,
+  opts: { maxAgeMs?: number; now?: number } = {}
+): Promise<number> {
   const rows = await bridge.collections!.list(ALERTS_COLLECTION, { limit: 1000 })
-  const extra = (Array.isArray(rows) ? rows : []).slice(Math.max(keepN, 0))
-  for (const row of extra) {
+  const list = Array.isArray(rows) ? rows : []
+  const maxAgeMs = opts.maxAgeMs ?? ALERT_RETENTION_MS
+  const now = opts.now ?? Date.now()
+  const withinAge: any[] = []
+  const toRemove: any[] = []
+  for (const row of list) {
+    const body = stripRow(row)
+    const ts = Number(body?.ts)
+    const tooOld = maxAgeMs > 0 && Number.isFinite(ts) && ts > 0 && now - ts > maxAgeMs
+    if (tooOld) toRemove.push(row)
+    else withinAge.push(row)
+  }
+  const extra = withinAge.slice(Math.max(keepN, 0))
+  for (const row of [...toRemove, ...extra]) {
     await bridge.collections!.remove(ALERTS_COLLECTION, row._rowId ?? row.id)
   }
-  return extra.length
+  return toRemove.length + extra.length
 }
 
 /** Clears all alerts. */
