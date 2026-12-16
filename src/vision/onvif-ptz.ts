@@ -1,6 +1,8 @@
 import crypto from 'node:crypto'
 import http from 'node:http'
 import https from 'node:https'
+import { normalizeUrlHost, validateCameraUrl, type UrlValidationResult } from './camera-url'
+import { redactCameraUrl } from './rtsp-auth'
 
 export type PtzDirection = 'up' | 'down' | 'left' | 'right' | 'zoom_in' | 'zoom_out'
 
@@ -44,10 +46,122 @@ export function clampStepDurationMs(value?: number): number {
   return Math.min(PTZ_STEP_MAX_MS, Math.max(PTZ_STEP_MIN_MS, Math.round(n)))
 }
 
+/** Teto de corpo das respostas SOAP ONVIF (10MB) — evita OOM por câmera hostil. */
+export const ONVIF_MAX_RESPONSE_BYTES = 10 * 1024 * 1024
+
+/** Orçamento total de um probe ONVIF (primário + todos os candidatos). */
+export const PTZ_PROBE_TOTAL_BUDGET_MS = 6000
+export const PTZ_PROBE_PRIMARY_TIMEOUT_MS = 2000
+export const PTZ_PROBE_CANDIDATE_TIMEOUT_MS = 1500
+const PTZ_STOP_CONFIRM_ATTEMPTS = 2
+const PTZ_STOP_ATTEMPT_TIMEOUT_MS = 2500
+
 // A camera without GetStatus would otherwise pay a SOAP timeout on every step.
 // Cache the negative capability for a while; successes always clear it.
 const PTZ_STATUS_UNSUPPORTED_TTL_MS = 10 * 60 * 1000
 const ptzStatusUnsupportedUntil = new Map<string, number>()
+
+/** Normaliza o host recebido (URL, host:porta ou IPv6) para comparação estável. */
+export function normalizeOnvifHost(rawHost: string): string {
+  const trimmed = String(rawHost || '').trim()
+  if (!trimmed) return ''
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed)
+      return normalizeUrlHost(u.hostname)
+    } catch {
+      return ''
+    }
+  }
+  let candidate = trimmed
+  if (candidate.startsWith('[')) {
+    const close = candidate.indexOf(']')
+    if (close > 0) return normalizeUrlHost(candidate.slice(1, close))
+  }
+  // Só remove :porta quando há um único ':' (IPv4/hostname:porta); IPv6 nu
+  // tem múltiplos ':' e precisa permanecer intacto.
+  if ((candidate.match(/:/g) || []).length === 1) {
+    candidate = candidate.replace(/:\d+$/, '')
+  }
+  return normalizeUrlHost(candidate)
+}
+
+function formatHostForUrl(host: string): string {
+  const clean = normalizeUrlHost(host)
+  return clean.includes(':') ? `[${clean}]` : clean
+}
+
+/**
+ * Valida um XAddr/serviceUrl ONVIF: esquema http/https, mesmo host da câmera
+ * configurada e aprovação no validador de URL de câmera (SSRF).
+ */
+export function validateOnvifServiceUrl(
+  rawUrl: string,
+  expectedHost: string
+): UrlValidationResult {
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    return { ok: false, error: 'URL ONVIF vazia' }
+  }
+  const trimmed = rawUrl.trim()
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return { ok: false, error: 'URL ONVIF inválida' }
+  }
+  const scheme = parsed.protocol.replace(/:$/, '').toLowerCase()
+  if (scheme !== 'http' && scheme !== 'https') {
+    return { ok: false, error: `esquema ONVIF não suportado: ${scheme}` }
+  }
+  const expected = normalizeOnvifHost(expectedHost)
+  const actual = normalizeUrlHost(parsed.hostname)
+  if (!expected || actual !== expected) {
+    return { ok: false, error: `host ONVIF não permitido: ${actual || 'desconhecido'}` }
+  }
+  return validateCameraUrl(trimmed)
+}
+
+/**
+ * Valida/normaliza um endpoint ONVIF antes de cachear ou persistir.
+ * Retorna null quando serviceUrl (ou mediaUrl, se presente) é inválido.
+ */
+export function sanitizeCachedEndpoint(host: string, endpoint: unknown): CachedEndpoint | null {
+  if (!endpoint || typeof endpoint !== 'object') return null
+  const ep = endpoint as Partial<CachedEndpoint>
+  if (typeof ep.serviceUrl !== 'string' || !validateOnvifServiceUrl(ep.serviceUrl, host).ok) {
+    return null
+  }
+  let mediaUrl: string | undefined
+  if (typeof ep.mediaUrl === 'string' && ep.mediaUrl.trim()) {
+    const trimmedMedia = ep.mediaUrl.trim()
+    if (validateOnvifServiceUrl(trimmedMedia, host).ok) mediaUrl = trimmedMedia
+  }
+  const profileToken =
+    typeof ep.profileToken === 'string' && ep.profileToken.trim()
+      ? ep.profileToken.trim()
+      : 'IPCProfilesToken0'
+  return {
+    serviceUrl: ep.serviceUrl.trim(),
+    profileToken,
+    ...(mediaUrl ? { mediaUrl } : {})
+  }
+}
+
+/**
+ * Trunca e redige mensagens/trechos de resposta ONVIF antes de devolvê-los ao
+ * chamador/modelo — evita prompt injection e vazamento de credenciais em URL.
+ */
+export function sanitizeOnvifErrorText(raw: unknown, maxLength = 120): string {
+  if (raw === undefined || raw === null) return ''
+  let text = String(raw)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    .replace(/<[^>]*>/g, ' ')
+  text = redactCameraUrl(text)
+  text = text.replace(/\s+/g, ' ').trim()
+  const limit = Math.max(8, maxLength)
+  if (text.length > limit) return `${text.slice(0, limit - 1)}…`
+  return text
+}
 
 /**
  * Converte uma direção nominal e velocidade (0.1 a 1.0) para vetores X/Y/Zoom padrão ONVIF.
@@ -391,6 +505,17 @@ export async function fetchPtzStatus(
   error?: string
 }> {
   if (!endpoint?.serviceUrl) return { ok: false, error: 'Serviço ONVIF PTZ não encontrado' }
+  let statusScheme = ''
+  try {
+    statusScheme = new URL(endpoint.serviceUrl).protocol.replace(/:$/, '').toLowerCase()
+  } catch {}
+  const urlValidation = validateCameraUrl(endpoint.serviceUrl)
+  if (!urlValidation.ok || (statusScheme !== 'http' && statusScheme !== 'https')) {
+    return {
+      ok: false,
+      error: `Endpoint ONVIF bloqueado: ${urlValidation.ok ? `esquema não suportado: ${statusScheme}` : urlValidation.error}`
+    }
+  }
   const cachedUntil = ptzStatusUnsupportedUntil.get(endpoint.serviceUrl) || 0
   if (Date.now() < cachedUntil) {
     return { ok: false, unsupported: true, error: 'Câmera não expõe posição PTZ (GetStatus)' }
@@ -408,7 +533,7 @@ export async function fetchPtzStatus(
         Date.now() + PTZ_STATUS_UNSUPPORTED_TTL_MS
       )
     }
-    const detail = res.body.slice(0, 100) || `status ${res.status}`
+    const detail = sanitizeOnvifErrorText(res.body) || (res.status ? `status ${res.status}` : res.error || 'sem resposta')
     return { ok: false, error: `Falha ao ler posição PTZ: ${detail}` }
   }
   const parsed = parsePtzStatus(res.body)
@@ -426,7 +551,10 @@ export async function fetchPtzStatus(
 /**
  * Extrai a URL do serviço PTZ e Media a partir da resposta do GetCapabilities.
  */
-export function parseCapabilitiesEndpoints(xml: string): { ptzUrl?: string; mediaUrl?: string } {
+export function parseCapabilitiesEndpoints(
+  xml: string,
+  allowedHost?: string
+): { ptzUrl?: string; mediaUrl?: string } {
   if (!xml) return {}
   let ptzUrl: string | undefined
   let mediaUrl: string | undefined
@@ -443,118 +571,301 @@ export function parseCapabilitiesEndpoints(xml: string): { ptzUrl?: string; medi
     mediaUrl = mediaMatch[1].trim()
   }
 
+  if (allowedHost !== undefined) {
+    if (ptzUrl && !validateOnvifServiceUrl(ptzUrl, allowedHost).ok) ptzUrl = undefined
+    if (mediaUrl && !validateOnvifServiceUrl(mediaUrl, allowedHost).ok) mediaUrl = undefined
+  }
+
   return { ptzUrl, mediaUrl }
 }
 
 /**
  * Gera lista de URLs candidatas para o endpoint ONVIF de uma câmera na rede local.
  * Prioriza porta 5000 (câmeras Yoosee/comuns), depois 8000, 80, 8080, 8899, 2020.
+ * Com `preferHttps`, todos os candidatos HTTPS vêm antes dos HTTP (câmera/XAddr HTTPS).
  */
-export function resolvePtzCandidateUrls(host: string, port?: number): string[] {
-  const cleanHost = host.trim().replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '')
+export function resolvePtzCandidateUrls(
+  host: string,
+  port?: number,
+  preferHttps = false
+): string[] {
+  const cleanHost = normalizeOnvifHost(host)
   if (!cleanHost) return []
+  const urlHost = formatHostForUrl(cleanHost)
+  const useHttps = preferHttps || /^https:\/\//i.test(String(host).trim())
 
   const preferredPorts = [5000, 8000, 80, 8080, 8899, 2020]
   if (port && !preferredPorts.includes(port)) {
     preferredPorts.unshift(port)
   }
 
+  const paths = ['/onvif/device_service', '/onvif/deviceio_service', '/onvif/ptz_service']
+  const schemes = useHttps ? ['https', 'http'] : ['http']
   const urls: string[] = []
-  for (const p of preferredPorts) {
-    urls.push(`http://${cleanHost}:${p}/onvif/device_service`)
-    urls.push(`http://${cleanHost}:${p}/onvif/deviceio_service`)
-    urls.push(`http://${cleanHost}:${p}/onvif/ptz_service`)
+  for (const scheme of schemes) {
+    for (const p of preferredPorts) {
+      for (const path of paths) {
+        urls.push(`${scheme}://${urlHost}:${p}${path}`)
+      }
+    }
   }
 
   return urls
 }
 
+export interface OnvifSoapResponse {
+  ok: boolean
+  status: number
+  body: string
+  /** Requisição chegou a ser entregue ao socket/câmera. */
+  sent?: boolean
+  /** Resposta HTTP/SOAP 2xx efetivamente recebida (não fast-ack). */
+  confirmed?: boolean
+  error?: string
+}
+
 /**
  * Envia uma requisição SOAP usando node:http com agent: false e Connection: close.
  * Não reutiliza sockets, evitando quebras de conexão em microcontroladores de câmeras IP.
+ *
+ * Tem deadline total (AbortController + timer), teto de corpo com cancelamento,
+ * handler para erro/aborto da resposta e separa "enviado" (fast-ack no finish)
+ * de "confirmado" (resposta 2xx realmente lida).
  */
 export function sendOnvifSoap(
   urlStr: string,
   xml: string,
   timeoutMs = 4000,
   fastAcknowledge = false
-): Promise<{ ok: boolean; status: number; body: string }> {
+): Promise<OnvifSoapResponse> {
   return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let activeReq: http.ClientRequest | undefined
+    let activeRes: http.IncomingMessage | undefined
+    let requestFlushed = false
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+    }
+    const safeResolve = (val: OnvifSoapResponse) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve(val)
+    }
+    const destroyActive = () => {
+      try { activeRes?.destroy?.() } catch {}
+      try { activeReq?.destroy?.() } catch {}
+    }
+
     try {
       const u = new URL(urlStr)
       const isHttps = u.protocol === 'https:'
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        safeResolve({
+          ok: false,
+          status: 0,
+          body: `Esquema ONVIF não suportado: ${u.protocol.replace(/:$/, '')}`,
+          error: 'unsupported_scheme',
+          sent: false,
+          confirmed: false
+        })
+        return
+      }
       const client = isHttps ? https : http
       const port = u.port ? parseInt(u.port, 10) : isHttps ? 443 : 80
-
-      let resolved = false
-      const safeResolve = (val: { ok: boolean; status: number; body: string }) => {
-        if (!resolved) {
-          resolved = true
-          resolve(val)
-        }
-      }
+      const abortController = new AbortController()
+      const hostname = u.hostname.replace(/^\[|\]$/g, '')
 
       const req = client.request(
         {
-          hostname: u.hostname,
+          hostname,
           port,
           path: `${u.pathname}${u.search}`,
           method: 'POST',
           agent: false, // Sem socket pooling: conexão nova a cada chamada
+          signal: abortController.signal,
           headers: {
             'Content-Type': 'application/soap+xml; charset=utf-8',
             'Content-Length': Buffer.byteLength(xml),
             Connection: 'close',
             'User-Agent': 'MomAI-Vision-PTZ/1.0'
-          },
-          timeout: timeoutMs
+          }
         },
         (res) => {
+          activeRes = res
+          const status = res.statusCode || 0
+          res.on('error', (err: any) => {
+            safeResolve({
+              ok: false,
+              status,
+              body: sanitizeOnvifErrorText(err?.message || 'Erro na resposta ONVIF', 200),
+              error: 'response_error',
+              sent: true,
+              confirmed: false
+            })
+          })
+          res.on('aborted', () => {
+            safeResolve({
+              ok: false,
+              status,
+              body: 'Resposta ONVIF abortada pela câmera',
+              error: 'response_aborted',
+              sent: true,
+              confirmed: false
+            })
+          })
           if (fastAcknowledge) {
-            if (typeof res?.resume === 'function') {
-              res.resume()
-            }
-            safeResolve({ ok: true, status: res.statusCode || 200, body: '<SOAP-ENV:Response acknowledged="fast"/>' })
+            try {
+              if (typeof res.resume === 'function') res.resume()
+            } catch {}
+            const ok = status >= 200 && status < 300
+            safeResolve({
+              ok,
+              status: status || (ok ? 200 : 0),
+              body: ok
+                ? '<SOAP-ENV:Response acknowledged="fast"/>'
+                : '<SOAP-ENV:Response acknowledged="rejected"/>',
+              sent: true,
+              confirmed: ok,
+              ...(ok ? {} : { error: 'http_status' })
+            })
             return
           }
-          let body = ''
-          res.on('data', (chunk) => {
-            body += chunk
+
+          const contentLength = Number(res.headers?.['content-length'] ?? '')
+          if (Number.isFinite(contentLength) && contentLength > ONVIF_MAX_RESPONSE_BYTES) {
+            safeResolve({
+              ok: false,
+              status,
+              body: 'Resposta ONVIF excedeu o limite de tamanho',
+              error: 'body_too_large',
+              sent: true,
+              confirmed: false
+            })
+            destroyActive()
+            return
+          }
+
+          const chunks: Buffer[] = []
+          let totalBytes = 0
+          let ended = false
+          res.on('data', (chunk: Buffer | string) => {
+            if (settled || ended) return
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+            totalBytes += buf.byteLength
+            if (totalBytes > ONVIF_MAX_RESPONSE_BYTES) {
+              safeResolve({
+                ok: false,
+                status,
+                body: 'Resposta ONVIF excedeu o limite de tamanho',
+                error: 'body_too_large',
+                sent: true,
+                confirmed: false
+              })
+              destroyActive()
+              return
+            }
+            chunks.push(buf)
           })
           res.on('end', () => {
-            const status = res.statusCode || 0
+            ended = true
+            if (settled) return
+            const body = Buffer.concat(chunks).toString('utf8')
             const ok = status >= 200 && status < 300
-            safeResolve({ ok, status, body })
+            safeResolve({
+              ok,
+              status,
+              body,
+              sent: true,
+              confirmed: ok,
+              ...(ok ? {} : { error: 'http_status' })
+            })
+          })
+          res.on('close', () => {
+            if (!ended && !settled) {
+              safeResolve({
+                ok: false,
+                status,
+                body: 'Resposta ONVIF encerrada antes do fim',
+                error: 'response_closed',
+                sent: true,
+                confirmed: false
+              })
+            }
           })
         }
       )
+      activeReq = req
 
-      if (fastAcknowledge) {
-        req.on('finish', () => {
-          // Assim que o pacote TCP com o SOAP sai do buffer do Node para a câmera (~10ms)
-          safeResolve({ ok: true, status: 200, body: '<SOAP-ENV:Response acknowledged="sent"/>' })
-        })
-      }
-
-      req.on('error', (err: any) => {
-        // Se a câmera fechou o socket com ECONNRESET após processar o comando
-        if (err?.code === 'ECONNRESET' || err?.message?.includes('socket hang up')) {
-          safeResolve({ ok: true, status: 200, body: '<SOAP-ENV:Response acknowledged="reset"/>' })
-        } else {
-          safeResolve({ ok: false, status: 0, body: err.message })
+      req.on('finish', () => {
+        requestFlushed = true
+        if (fastAcknowledge) {
+          // TCP flush: comandamos o envio, mas ainda não há confirmação da câmera.
+          safeResolve({
+            ok: true,
+            status: 200,
+            body: '<SOAP-ENV:Response acknowledged="sent"/>',
+            sent: true,
+            confirmed: false
+          })
         }
       })
 
-      req.on('timeout', () => {
-        req.destroy()
-        safeResolve({ ok: false, status: 0, body: 'Timeout na requisição' })
+      req.on('error', (err: any) => {
+        const code = String(err?.code || '')
+        const message = String(err?.message || err || 'Erro ONVIF')
+        if (code === 'ECONNRESET' || message.includes('socket hang up')) {
+          safeResolve({
+            ok: false,
+            status: 0,
+            body: 'Conexão encerrada pela câmera',
+            error: 'reset',
+            sent: true,
+            confirmed: false
+          })
+        } else if (!settled) {
+          safeResolve({
+            ok: false,
+            status: 0,
+            body: sanitizeOnvifErrorText(message, 200),
+            error: code === 'ABORT_ERR' ? 'timeout' : 'network',
+            sent: requestFlushed,
+            confirmed: false
+          })
+        }
       })
+
+      timer = setTimeout(() => {
+        safeResolve({
+          ok: false,
+          status: 0,
+          body: 'Timeout na requisição ONVIF',
+          error: 'timeout',
+          sent: false,
+          confirmed: false
+        })
+        destroyActive()
+        try { abortController.abort() } catch {}
+      }, Math.max(1, timeoutMs))
 
       req.write(xml)
       req.end()
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : String(err)
-      resolve({ ok: false, status: 0, body: message })
+      cleanup()
+      resolve({
+        ok: false,
+        status: 0,
+        body: sanitizeOnvifErrorText(message, 200),
+        error: 'network',
+        sent: false,
+        confirmed: false
+      })
     }
   })
 }
@@ -571,6 +882,8 @@ export interface PtzCommandOptions {
   password?: string
   customServiceUrl?: string
   customProfileToken?: string
+  /** Preserva HTTPS quando a câmera configurada usa https://. */
+  preferHttps?: boolean
 }
 
 export interface PtzDispatchedResult {
@@ -581,6 +894,10 @@ export interface PtzDispatchedResult {
   profileToken?: string
   durationMs?: number
   stopped?: boolean
+  /** Comando foi efetivamente entregue (fast-ack/envio), mesmo sem resposta SOAP. */
+  sent?: boolean
+  /** Resposta 2xx/SOAP confirmada pela câmera. */
+  confirmed?: boolean
   position?: PtzPosition | null
   positionSupported?: boolean
   moveStatus?: PtzMoveStatus
@@ -593,11 +910,12 @@ export interface CachedEndpoint {
 }
 
 const ptzEndpointCache = new Map<string, CachedEndpoint>()
+const ptzProbeInFlight = new Map<string, Promise<CachedEndpoint | null>>()
 
 export function setPtzCachedEndpoint(host: string, endpoint: CachedEndpoint): void {
-  if (host && endpoint?.serviceUrl) {
-    ptzEndpointCache.set(host, endpoint)
-  }
+  if (!host) return
+  const clean = sanitizeCachedEndpoint(host, endpoint)
+  if (clean) ptzEndpointCache.set(host, clean)
 }
 
 export function getAllPtzCachedEndpoints(): Record<string, CachedEndpoint> {
@@ -616,112 +934,253 @@ export function clearPtzCache(host?: string): void {
   } else {
     ptzEndpointCache.clear()
     ptzStatusUnsupportedUntil.clear()
+    ptzProbeInFlight.clear()
   }
 }
 
-/**
- * Descobre o endpoint ONVIF PTZ de alta performance para o host fornecido via GetCapabilities.
- * Retorna imediatamente com token default IPCProfilesToken0 sem bloquear em GetProfiles.
- */
-export async function resolveOrProbePtzEndpoint(
+async function probePtzEndpoint(
   host: string,
-  username?: string,
-  password?: string
+  username: string | undefined,
+  password: string | undefined,
+  preferHttps: boolean
 ): Promise<CachedEndpoint | null> {
-  const cached = ptzEndpointCache.get(host)
-  if (cached) return cached
-
-  const cleanHost = host.trim().replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '')
+  const cleanHost = normalizeOnvifHost(host)
+  if (!cleanHost) return null
+  const urlHost = formatHostForUrl(cleanHost)
+  const deadline = Date.now() + PTZ_PROBE_TOTAL_BUDGET_MS
+  const remaining = () => deadline - Date.now()
   const capEnvelope = buildGetCapabilitiesEnvelope(username, password)
 
-  // 1. Testa primeiramente o endpoint mais comum (porta 5000) sem sobrecarregar a câmera
-  const primary5000Url = `http://${cleanHost}:5000/onvif/device_service`
-  const primaryRes = await sendOnvifSoap(primary5000Url, capEnvelope, 2000)
-  if (primaryRes.ok && primaryRes.body.includes('Capabilities')) {
-    const endpoints = parseCapabilitiesEndpoints(primaryRes.body)
-    const serviceUrl = endpoints.ptzUrl || primary5000Url
-    const mediaUrl = endpoints.mediaUrl
-
-    // Resposta ultra-rápida: assume token padrão sem esperar segundos pelo GetProfiles
-    const entry: CachedEndpoint = { serviceUrl, profileToken: 'IPCProfilesToken0', mediaUrl }
-    ptzEndpointCache.set(host, entry)
+  const handleCapabilities = (body: string, probedUrl: string): CachedEndpoint => {
+    const endpoints = parseCapabilitiesEndpoints(body, cleanHost)
+    let serviceUrl =
+      endpoints.ptzUrl && validateOnvifServiceUrl(endpoints.ptzUrl, cleanHost).ok
+        ? endpoints.ptzUrl
+        : probedUrl
+    let mediaUrl =
+      endpoints.mediaUrl && validateOnvifServiceUrl(endpoints.mediaUrl, cleanHost).ok
+        ? endpoints.mediaUrl
+        : undefined
+    // Câmera configurada em HTTPS não deve ser rebaixada para HTTP só porque
+    // o XAddr veio em claro; preserva o esquema seguro no mesmo host/porta.
+    if (preferHttps && serviceUrl.startsWith('http://')) {
+      const upgraded = `https://${serviceUrl.slice('http://'.length)}`
+      if (validateOnvifServiceUrl(upgraded, cleanHost).ok) serviceUrl = upgraded
+    }
+    if (preferHttps && mediaUrl?.startsWith('http://')) {
+      const upgraded = `https://${mediaUrl.slice('http://'.length)}`
+      if (validateOnvifServiceUrl(upgraded, cleanHost).ok) mediaUrl = upgraded
+    }
+    const entry: CachedEndpoint = {
+      serviceUrl,
+      profileToken: 'IPCProfilesToken0',
+      ...(mediaUrl ? { mediaUrl } : {})
+    }
+    const cleanEntry = sanitizeCachedEndpoint(host, entry) ?? entry
+    ptzEndpointCache.set(host, cleanEntry)
 
     if (mediaUrl) {
       void (async () => {
         try {
           const profEnvelope = buildGetProfilesEnvelope(username, password)
-          const profRes = await sendOnvifSoap(mediaUrl, profEnvelope, 2000)
+          const profRes = await sendOnvifSoap(mediaUrl, profEnvelope, 1500)
           if (profRes.ok) {
             const foundTokens = parseOnvifProfiles(profRes.body)
-            if (foundTokens.length > 0 && foundTokens[0] !== entry.profileToken) {
-              entry.profileToken = foundTokens[0]
+            if (foundTokens.length > 0 && foundTokens[0] !== cleanEntry.profileToken) {
+              cleanEntry.profileToken = foundTokens[0]
             }
           }
         } catch {}
       })()
     }
-
-    return entry
+    return cleanEntry
   }
 
-  // 2. Se a porta 5000 não responder, testa as demais portas candidatas em série
-  const candidates = resolvePtzCandidateUrls(host).filter((url) => url !== primary5000Url)
-  for (const url of candidates) {
-    const res = await sendOnvifSoap(url, capEnvelope, 1500)
-    if (res.ok && res.body.includes('Capabilities')) {
-      const endpoints = parseCapabilitiesEndpoints(res.body)
-      const serviceUrl = endpoints.ptzUrl || url
-      const mediaUrl = endpoints.mediaUrl
+  const schemes = preferHttps ? ['https', 'http'] : ['http']
+  const primaryUrl = `${schemes[0]}://${urlHost}:5000/onvif/device_service`
 
-      const entry: CachedEndpoint = { serviceUrl, profileToken: 'IPCProfilesToken0', mediaUrl }
-      ptzEndpointCache.set(host, entry)
-
-      if (mediaUrl) {
-        void (async () => {
-          try {
-            const profEnvelope = buildGetProfilesEnvelope(username, password)
-            const profRes = await sendOnvifSoap(mediaUrl, profEnvelope, 1500)
-            if (profRes.ok) {
-              const foundTokens = parseOnvifProfiles(profRes.body)
-              if (foundTokens.length > 0 && foundTokens[0] !== entry.profileToken) {
-                entry.profileToken = foundTokens[0]
-              }
-            }
-          } catch {}
-        })()
-      }
-
-      return entry
+  // 1. Testa primeiramente o endpoint mais comum (porta 5000) sem sobrecarregar a câmera
+  const primaryTimeout = Math.min(PTZ_PROBE_PRIMARY_TIMEOUT_MS, Math.max(0, remaining()))
+  if (primaryTimeout > 0) {
+    const primaryRes = await sendOnvifSoap(primaryUrl, capEnvelope, primaryTimeout)
+    if (primaryRes.ok && primaryRes.body.includes('Capabilities')) {
+      return handleCapabilities(primaryRes.body, primaryUrl)
     }
   }
 
-  // Fallback rápido na porta 5000
+  // 2. Candidatos em série, respeitando o orçamento total do probe
+  const candidates = resolvePtzCandidateUrls(cleanHost, undefined, preferHttps).filter(
+    (url) => url !== primaryUrl
+  )
+  for (const url of candidates) {
+    const left = remaining()
+    if (left <= 0) break
+    const timeout = Math.min(PTZ_PROBE_CANDIDATE_TIMEOUT_MS, left)
+    const res = await sendOnvifSoap(url, capEnvelope, timeout)
+    if (res.ok && res.body.includes('Capabilities')) {
+      return handleCapabilities(res.body, url)
+    }
+  }
+
+  // Fallback rápido na porta 5000 — NÃO é cacheado: sem confirmação da câmera,
+  // uma falha transitória deixaria o PTZ quebrado até reiniciar o worker.
   const fallback: CachedEndpoint = {
-    serviceUrl: `http://${host}:5000/onvif/deviceio_service`,
+    serviceUrl: `${preferHttps ? 'https' : 'http'}://${urlHost}:5000/onvif/deviceio_service`,
     profileToken: 'IPCProfilesToken0'
   }
-  ptzEndpointCache.set(host, fallback)
-  return fallback
+  return validateOnvifServiceUrl(fallback.serviceUrl, cleanHost).ok ? fallback : null
 }
 
 /**
- * Despacha um comando PTZ completo para a câmera IP.
+ * Descobre o endpoint ONVIF PTZ de alta performance para o host fornecido via GetCapabilities.
+ * Retorna imediatamente com token default IPCProfilesToken0 sem bloquear em GetProfiles.
+ * Probes concorrentes do mesmo host compartilham a mesma promise e o resultado
+ * de fallback não confirmado não fica cacheado.
  */
-export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<PtzDispatchedResult> {
-  const { host, action, direction = 'up', speed = 0.5, presetToken, username, password } = options
-  if (!host) {
-    return { ok: false, action, error: 'Host da câmera não fornecido' }
+export async function resolveOrProbePtzEndpoint(
+  host: string,
+  username?: string,
+  password?: string,
+  options?: { preferHttps?: boolean }
+): Promise<CachedEndpoint | null> {
+  const preferHttps =
+    Boolean(options?.preferHttps) || /^https:\/\//i.test(String(host).trim())
+  const cached = ptzEndpointCache.get(host)
+  if (cached) {
+    // Cache HTTP criado por um probe sem preferência (ex.: prewarm) não pode
+    // rebaixar uma câmera configurada em HTTPS: ignora e reproba em HTTPS.
+    if (!preferHttps || cached.serviceUrl.startsWith('https://')) return cached
   }
 
-  const endpoint = options.customServiceUrl
-    ? {
-        serviceUrl: options.customServiceUrl,
-        profileToken: options.customProfileToken || 'IPCProfilesToken0'
-      }
-    : await resolveOrProbePtzEndpoint(host, username, password)
+  const cleanHost = normalizeOnvifHost(host)
+  if (!cleanHost) return null
+  const key = `${cleanHost}|${preferHttps ? 'https' : 'default'}`
+  const inFlight = ptzProbeInFlight.get(key)
+  if (inFlight) return inFlight
+
+  let promise: Promise<CachedEndpoint | null>
+  promise = probePtzEndpoint(host, username, password, preferHttps).finally(() => {
+    if (ptzProbeInFlight.get(key) === promise) ptzProbeInFlight.delete(key)
+  })
+  ptzProbeInFlight.set(key, promise)
+  return promise
+}
+
+interface StopMovementResult {
+  stopped: boolean
+  status: Awaited<ReturnType<typeof fetchPtzStatus>> | null
+  error?: string
+}
+
+/**
+ * Para o movimento repetindo o ContinuousMove zero-velocity e só considera
+ * parado quando a câmera confirma (2xx sem SOAP Fault) ou quando GetStatus
+ * reporta MoveStatus IDLE. Câmeras que só respondem/encerram o socket após o
+ * comando continuam cobertas pela repetição + verificação de status.
+ */
+async function stopPtzMovement(
+  serviceUrl: string,
+  profileToken: string,
+  username?: string,
+  password?: string
+): Promise<StopMovementResult> {
+  const stopEnvelope = buildContinuousMoveEnvelope({
+    profileToken,
+    velocity: { x: 0, y: 0 },
+    username,
+    password
+  })
+  let lastErrorBody = ''
+  for (let attempt = 0; attempt < PTZ_STOP_CONFIRM_ATTEMPTS; attempt++) {
+    const stopRes = await sendOnvifSoap(serviceUrl, stopEnvelope, PTZ_STOP_ATTEMPT_TIMEOUT_MS)
+    const hasSoapFault = /<(?:[\w-]+:)?Fault\b/i.test(stopRes.body)
+    if (
+      stopRes.ok &&
+      !hasSoapFault &&
+      (stopRes.confirmed !== false ||
+        stopRes.body.includes('ContinuousMoveResponse') ||
+        stopRes.body.includes('StopResponse'))
+    ) {
+      return { stopped: true, status: null }
+    }
+    lastErrorBody = stopRes.body
+  }
+
+  const status = await fetchPtzStatus({ serviceUrl, profileToken }, username, password).catch(
+    () => null
+  )
+  if (status?.ok && status.moveStatus) {
+    const states = [status.moveStatus.panTilt, status.moveStatus.zoom].filter(
+      (value): value is string => typeof value === 'string' && value.length > 0
+    )
+    if (states.length > 0 && states.every((state) => state.toUpperCase() === 'IDLE')) {
+      return { stopped: true, status }
+    }
+  }
+  const detail = sanitizeOnvifErrorText(lastErrorBody)
+  return {
+    stopped: false,
+    status,
+    error: `Falha ao confirmar parada do movimento PTZ${detail ? `: ${detail}` : ''}`
+  }
+}
+
+const ptzHostCommandQueues = new Map<string, Promise<unknown>>()
+
+/** Serializa comandos PTZ por host/câmera para não entrelaçar move/stop. */
+function serializePtzHost<T>(host: string, task: () => Promise<T>): Promise<T> {
+  const key = normalizeOnvifHost(host) || host.trim() || 'default'
+  const previous = ptzHostCommandQueues.get(key) ?? Promise.resolve()
+  const run = previous.then(task, task)
+  const settled = run.then(
+    () => undefined,
+    () => undefined
+  )
+  ptzHostCommandQueues.set(key, settled)
+  void settled.finally(() => {
+    if (ptzHostCommandQueues.get(key) === settled) ptzHostCommandQueues.delete(key)
+  })
+  return run
+}
+
+/**
+ * Despacha um comando PTZ completo para a câmera IP (serializado por host).
+ */
+export function dispatchPtzCommand(options: PtzCommandOptions): Promise<PtzDispatchedResult> {
+  const action = (options?.action || 'move') as PtzCommandOptions['action']
+  if (!options?.host) {
+    return Promise.resolve({ ok: false, action, error: 'Host da câmera não fornecido' })
+  }
+  return serializePtzHost(options.host, () => dispatchPtzCommandUnlocked(options))
+}
+
+async function dispatchPtzCommandUnlocked(
+  options: PtzCommandOptions
+): Promise<PtzDispatchedResult> {
+  const { host, action, direction = 'up', speed = 0.5, presetToken, username, password } = options
+
+  let endpoint: CachedEndpoint | null
+  if (options.customServiceUrl) {
+    const validation = validateOnvifServiceUrl(options.customServiceUrl, host)
+    if (!validation.ok) {
+      return { ok: false, action, error: `Endpoint ONVIF bloqueado: ${validation.error}` }
+    }
+    endpoint = {
+      serviceUrl: options.customServiceUrl.trim(),
+      profileToken: options.customProfileToken || 'IPCProfilesToken0'
+    }
+  } else {
+    endpoint = await resolveOrProbePtzEndpoint(host, username, password, {
+      preferHttps: options.preferHttps
+    })
+  }
 
   if (!endpoint) {
     return { ok: false, action, error: 'Serviço ONVIF PTZ não encontrado' }
+  }
+  const serviceValidation = validateOnvifServiceUrl(endpoint.serviceUrl, host)
+  if (!serviceValidation.ok) {
+    return { ok: false, action, error: `Endpoint ONVIF bloqueado: ${serviceValidation.error}` }
   }
 
   if (action === 'warmup') {
@@ -752,6 +1211,23 @@ export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<Pt
     }
   }
 
+  if (action === 'stop') {
+    const stop = await stopPtzMovement(serviceUrl, profileToken, username, password)
+    if (!stop.stopped) {
+      return {
+        ok: false,
+        action,
+        error: stop.error || 'Falha ao confirmar parada do movimento PTZ',
+        serviceUrl,
+        profileToken,
+        stopped: false,
+        sent: true,
+        confirmed: false
+      }
+    }
+    return { ok: true, action, serviceUrl, profileToken, stopped: true, sent: true, confirmed: true }
+  }
+
   if (action === 'step') {
     // Bounded single step: start moving, wait the requested duration and always
     // stop. Relying only on the camera's ContinuousMove Timeout is unsafe — many
@@ -764,37 +1240,54 @@ export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<Pt
       password
     })
     const moveRes = await sendOnvifSoap(serviceUrl, moveEnvelope, 4000)
-    if (!moveRes.ok && !moveRes.body.includes('Response')) {
+    // Câmeras que fecham o socket (ECONNRESET) após receber o move são aceitas
+    // como "enviado"; o que importa é confirmar a parada em seguida.
+    if (!moveRes.ok && !(moveRes.sent && moveRes.error === 'reset')) {
+      const detail = sanitizeOnvifErrorText(moveRes.body) || moveRes.error || 'sem resposta'
       return {
         ok: false,
         action,
-        error: `Falha na câmera (status ${moveRes.status}): ${moveRes.body.slice(0, 100)}`,
+        error: `Falha na câmera${moveRes.status ? ` (status ${moveRes.status})` : ''}: ${detail}`,
         serviceUrl,
-        profileToken
+        profileToken,
+        sent: moveRes.sent === true,
+        confirmed: false
       }
     }
 
     await new Promise((resolve) => setTimeout(resolve, durationMs))
 
-    const stopEnvelope = buildContinuousMoveEnvelope({
-      profileToken,
-      velocity: { x: 0, y: 0 },
-      username,
-      password
-    })
-    const stopRes = await sendOnvifSoap(serviceUrl, stopEnvelope, 4000, true)
-    const stopped = stopRes.ok || stopRes.body.includes('Response')
+    const stop = await stopPtzMovement(serviceUrl, profileToken, username, password)
+    const status =
+      stop.status ??
+      (await fetchPtzStatus({ serviceUrl, profileToken }, username, password).catch(() => null))
 
-    const status = await fetchPtzStatus({ serviceUrl, profileToken }, username, password).catch(
-      () => null
-    )
+    if (!stop.stopped) {
+      return {
+        ok: false,
+        action,
+        error: stop.error || 'Falha ao confirmar parada do movimento PTZ',
+        serviceUrl,
+        profileToken,
+        durationMs,
+        stopped: false,
+        sent: true,
+        confirmed: false,
+        position: status?.ok ? status.position ?? null : null,
+        positionSupported: Boolean(status?.ok),
+        ...(status?.ok && status.moveStatus ? { moveStatus: status.moveStatus } : {})
+      }
+    }
+
     return {
       ok: true,
       action,
       serviceUrl,
       profileToken,
       durationMs,
-      stopped,
+      stopped: true,
+      sent: true,
+      confirmed: true,
       position: status?.ok ? status.position ?? null : null,
       positionSupported: Boolean(status?.ok),
       ...(status?.ok && status.moveStatus ? { moveStatus: status.moveStatus } : {})
@@ -812,16 +1305,6 @@ export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<Pt
         password
       })
       break
-    case 'stop':
-      // Para câmeras que fecham o socket no <tptz:Stop>, ContinuousMove com {x: 0, y: 0}
-      // é o padrão universal que para o motor instantaneamente com 100% de confiabilidade.
-      envelope = buildContinuousMoveEnvelope({
-        profileToken,
-        velocity: { x: 0, y: 0 },
-        username,
-        password
-      })
-      break
     case 'home':
       envelope = buildGotoHomeEnvelope({ profileToken, username, password })
       break
@@ -835,18 +1318,28 @@ export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<Pt
       return { ok: false, action, error: `Ação PTZ desconhecida: ${String(action)}` }
   }
 
-  const fast = action === 'move' || action === 'stop'
+  const fast = action === 'move'
   const res = await sendOnvifSoap(serviceUrl, envelope, 4000, fast)
-  if (res.ok || res.body.includes('Response')) {
-    return { ok: true, action, serviceUrl, profileToken }
+  if (res.ok) {
+    return {
+      ok: true,
+      action,
+      serviceUrl,
+      profileToken,
+      sent: res.sent !== false,
+      confirmed: res.confirmed === true
+    }
   }
 
+  const detail = sanitizeOnvifErrorText(res.body) || res.error || 'sem resposta'
   return {
     ok: false,
     action,
-    error: `Falha na câmera (status ${res.status}): ${res.body.slice(0, 100)}`,
+    error: `Falha na câmera${res.status ? ` (status ${res.status})` : ''}: ${detail}`,
     serviceUrl,
-    profileToken
+    profileToken,
+    sent: res.sent === true,
+    confirmed: false
   }
 }
 
@@ -856,11 +1349,16 @@ export async function dispatchPtzCommand(options: PtzCommandOptions): Promise<Pt
 export async function fetchPtzPresets(
   host: string,
   username?: string,
-  password?: string
+  password?: string,
+  options?: { preferHttps?: boolean }
 ): Promise<{ ok: boolean; presets: PtzPreset[]; error?: string }> {
-  const endpoint = await resolveOrProbePtzEndpoint(host, username, password)
+  const endpoint = await resolveOrProbePtzEndpoint(host, username, password, options)
   if (!endpoint) {
     return { ok: false, presets: [], error: 'Serviço ONVIF PTZ não encontrado' }
+  }
+  const serviceValidation = validateOnvifServiceUrl(endpoint.serviceUrl, host)
+  if (!serviceValidation.ok) {
+    return { ok: false, presets: [], error: `Endpoint ONVIF bloqueado: ${serviceValidation.error}` }
   }
 
   const envelope = buildGetPresetsEnvelope({ profileToken: endpoint.profileToken, username, password })

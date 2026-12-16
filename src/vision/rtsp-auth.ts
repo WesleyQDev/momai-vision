@@ -4,8 +4,20 @@ export interface ParsedCameraAuth {
   cleanUrl: string
 }
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
 /**
  * Extrai usuário, senha e a URL limpa (sem credenciais).
+ *
+ * O userinfo é delimitado pelo último `@` dentro da authority (antes de
+ * `/`, `?` ou `#`), então senhas com `@` cru (ou `%40` codificado) são
+ * preservadas integralmente e apenas decodificadas no fim. Não aplica trim.
  */
 export function parseCameraAuth(rawUrl: string): ParsedCameraAuth {
   const trimmed = rawUrl.trim()
@@ -16,41 +28,25 @@ export function parseCameraAuth(rawUrl: string): ParsedCameraAuth {
   const protocol = protoMatch[1].toLowerCase()
   const rest = protoMatch[2]
 
-  const lastAtIndex = rest.lastIndexOf('@')
+  const authorityEnd = rest.search(/[/?#]/)
+  const authority = authorityEnd === -1 ? rest : rest.slice(0, authorityEnd)
+  const lastAtIndex = authority.lastIndexOf('@')
   if (lastAtIndex === -1) {
     return { username: '', password: '', cleanUrl: trimmed }
   }
 
-  const authPart = rest.slice(0, lastAtIndex)
+  const authPart = authority.slice(0, lastAtIndex)
   const hostAndPath = rest.slice(lastAtIndex + 1)
   const cleanUrl = `${protocol}://${hostAndPath}`
 
-  // Parse username and password from authPart
   const firstColon = authPart.indexOf(':')
   let username = ''
   let password = ''
   if (firstColon === -1) {
-    try {
-      username = decodeURIComponent(authPart)
-    } catch {
-      username = authPart
-    }
+    username = safeDecode(authPart)
   } else {
-    try {
-      username = decodeURIComponent(authPart.slice(0, firstColon))
-    } catch {
-      username = authPart.slice(0, firstColon)
-    }
-    let rawPass = authPart.slice(firstColon + 1)
-    if (rawPass.includes('@')) {
-      const parts = rawPass.split('@').filter(Boolean)
-      rawPass = parts[parts.length - 1].replace(/^:/, '')
-    }
-    try {
-      password = decodeURIComponent(rawPass)
-    } catch {
-      password = rawPass
-    }
+    username = safeDecode(authPart.slice(0, firstColon))
+    password = safeDecode(authPart.slice(firstColon + 1))
   }
 
   return { username, password, cleanUrl }
@@ -58,22 +54,20 @@ export function parseCameraAuth(rawUrl: string): ParsedCameraAuth {
 
 /**
  * Monta uma URL com as credenciais codificadas com segurança (encodeURIComponent).
+ * Não faz trim da senha (espaços podem ser significativos). Quando o usuário
+ * vem ausente/vazio mas há senha, assume `admin` (padrão de mercado RTSP/ONVIF).
  */
 export function buildAuthenticatedUrl(baseUrl: string, username = '', password = ''): string {
   const trimmed = baseUrl.trim()
   const parsed = parseCameraAuth(trimmed)
-  let u = (username.trim() || parsed.username).trim()
-  const p = (password.trim() || parsed.password).trim()
-
-  if (!p && !parsed.username && (!username.trim() || username.trim() === 'admin')) {
-    return parsed.cleanUrl
-  }
+  const providedUser = typeof username === 'string' ? username.trim() : ''
+  const providedPass = typeof password === 'string' ? password : ''
+  let u = providedUser || parsed.username
+  const p = providedPass || parsed.password
 
   if (!u && !p) {
     return parsed.cleanUrl
   }
-
-  // Se a senha foi informada mas o usuário ficou em branco, assume 'admin' (padrão de mercado para RTSP/ONVIF)
   if (!u && p) {
     u = 'admin'
   }
@@ -89,7 +83,7 @@ export function buildAuthenticatedUrl(baseUrl: string, username = '', password =
  */
 export function redactCameraUrl(rawUrl: string): string {
   if (!rawUrl || typeof rawUrl !== 'string') return ''
-  return rawUrl.replace(/:\/\/[^@]+@/, '://***@')
+  return rawUrl.replace(/:\/\/(?:[^@/\s]*@)+/g, '://***@')
 }
 
 /** Clean URL used as the credential key (credentials stripped). */
@@ -97,6 +91,3 @@ export function credentialKey(rawUrl: string): string {
   const clean = parseCameraAuth(String(rawUrl || '')).cleanUrl.trim()
   return clean || String(rawUrl || '').trim()
 }
-
-
-

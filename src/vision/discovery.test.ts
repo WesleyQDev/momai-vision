@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildWsDiscoveryProbeXml,
   extractUrlHost,
   lookupArpMac,
+  mapWithConcurrency,
   parseWsDiscoveryResponse,
   replaceUrlHost
 } from './discovery'
@@ -63,5 +65,83 @@ describe('ONVIF Discovery & IP Helpers', () => {
     expect(await lookupArpMac('192.168.1.1; calc.exe')).toBeNull()
     expect(await lookupArpMac('192.168.1.1 & whoami')).toBeNull()
     expect(await lookupArpMac('invalid')).toBeNull()
+  })
+
+  it('gera MessageID novo a cada probe WS-Discovery', () => {
+    const extractId = (xml: string) =>
+      xml.match(/<wsa:MessageID[^>]*>([^<]+)<\/wsa:MessageID>/)?.[1]
+    const first = extractId(buildWsDiscoveryProbeXml('nvt'))
+    const second = extractId(buildWsDiscoveryProbeXml('nvt'))
+    const generic = extractId(buildWsDiscoveryProbeXml('generic'))
+    expect(first).toMatch(/^uuid:/)
+    expect(second).toMatch(/^uuid:/)
+    expect(first).not.toBe(second)
+    expect(generic).not.toBe(second)
+  })
+
+  it('limita tamanho/quantidade de XAddrs e scopes e rejeita XML gigante', () => {
+    const manyXaddrs = Array.from(
+      { length: 20 },
+      (_, i) => `http://192.168.0.${50 + i}:8000/onvif/device_service`
+    ).join(' ')
+    const longName = 'A'.repeat(500)
+    const xml = `<Envelope><Body><ProbeMatches><ProbeMatch>
+      <wsa:EndpointReference><wsa:Address>urn:uuid:abc</wsa:Address></wsa:EndpointReference>
+      <d:Scopes>onvif://www.onvif.org/name/${longName} ${'onvif://www.onvif.org/hardware/X '.repeat(100)}</d:Scopes>
+      <d:XAddrs>${manyXaddrs}</d:XAddrs>
+    </ProbeMatch></ProbeMatches></Body></Envelope>`
+    const parsed = parseWsDiscoveryResponse(xml, '192.168.0.48')
+    expect(parsed).not.toBeNull()
+    expect(parsed?.xaddrs?.length).toBeLessThanOrEqual(8)
+    expect(parsed?.name.length).toBeLessThanOrEqual(100)
+    expect(parseWsDiscoveryResponse(`<a>${'x'.repeat(70000)}</a>`, '192.168.0.48')).toBeNull()
+  })
+
+  it('rejeita XAddrs maliciosos e cai para o remetente validado', () => {
+    const xmlWith = (xaddr: string) => `<Envelope><Body><ProbeMatch>
+      <wsa:EndpointReference><wsa:Address>urn:uuid:evil</wsa:Address></wsa:EndpointReference>
+      <d:XAddrs>${xaddr}</d:XAddrs>
+    </ProbeMatch></Body></Envelope>`
+
+    const loopback = parseWsDiscoveryResponse(
+      xmlWith('http://127.0.0.1:8000/onvif/device_service'),
+      '192.168.0.48'
+    )
+    expect(loopback?.ip).toBe('192.168.0.48')
+    expect(loopback?.xaddrs).toEqual([])
+
+    const localhost = parseWsDiscoveryResponse(
+      xmlWith('http://localhost:8000/onvif/device_service'),
+      '192.168.0.48'
+    )
+    expect(localhost?.ip).toBe('192.168.0.48')
+
+    const metadata = parseWsDiscoveryResponse(
+      xmlWith('http://[::ffff:169.254.169.254]/latest/meta-data/'),
+      '192.168.0.48'
+    )
+    expect(metadata?.ip).toBe('192.168.0.48')
+
+    // Remetente também inválido: resposta inteira é descartada.
+    expect(
+      parseWsDiscoveryResponse(
+        xmlWith('http://127.0.0.1/onvif/device_service'),
+        '127.0.0.1'
+      )
+    ).toBeNull()
+  })
+
+  it('limita a concorrência do fallback ARP/TCP', async () => {
+    let active = 0
+    let maxActive = 0
+    const results = await mapWithConcurrency([1, 2, 3, 4, 5, 6], 2, async (n) => {
+      active++
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      active--
+      return n * 2
+    })
+    expect(maxActive).toBeLessThanOrEqual(2)
+    expect(results).toEqual([2, 4, 6, 8, 10, 12])
   })
 })
