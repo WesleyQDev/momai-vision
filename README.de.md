@@ -6,7 +6,7 @@ MomAI Vision verbindet Ihre Webcam und Ihre Überwachungskameras mit dem Assiste
 
 - Eine Beschreibung anfordern, was die Kamera gerade sieht.
 - Einen Hinweis erhalten, wenn jemand im überwachten Bereich erscheint.
-- Automatische Fragen einrichten, zum Beispiel ob das Tor offen geblieben ist.
+- Automatische Überwachung einrichten, zum Beispiel um benachrichtigt zu werden, wenn jemand am Eingang erscheint oder sich bewegt.
 - Die Kameras live verfolgen und aufgenommene Fotos ansehen.
 - Die Überwachung jederzeit pausieren und fortsetzen.
 
@@ -27,9 +27,13 @@ MomAI Vision verbindet Ihre Webcam und Ihre Überwachungskameras mit dem Assiste
 
 ## Datenschutz
 
-Die Bildverarbeitung findet auf Ihrem Computer statt. Fotos werden lokal gespeichert, und die Beschreibung nutzt das lokale Bildmodell von MomAI. Bilder werden nicht an MomAI-Server gesendet. Beim schrittweisen Bewegen einer PTZ-Kamera kann ein verkleinertes Bild an das aktive Bildmodell angehängt werden, damit der Assistent das Ergebnis sieht; es wird nicht in der Galerie gespeichert und nicht im Chat angezeigt.
+Die Bildverarbeitung findet auf Ihrem Computer statt. Fotos werden lokal gespeichert, und die Beschreibung nutzt das lokale Bildmodell von MomAI. Bilder werden nicht an MomAI-Server gesendet. Fotos werden standardmäßig 7 Tage aufbewahrt (einstellbar auf 1–90 Tage), bis zu 200; Hinweise werden 90 Tage aufbewahrt, bis zu 200. Ältere Einträge werden automatisch gelöscht. Beim schrittweisen Bewegen einer PTZ-Kamera kann ein verkleinertes Bild an das aktive Bildmodell angehängt werden, damit der Assistent das Ergebnis sieht; es wird nicht in der Galerie gespeichert und nicht im Chat angezeigt.
 
 ## Berechtigungen
 
 - **Kamera:** für den Zugriff auf die Webcam.
 - **Netzwerk:** für den Zugriff auf IP-Kameras in Ihrem lokalen Netzwerk.
+- **Prozess und Shell:** um lokale Tools auf diesem Computer auszuführen (wie FFmpeg), die die Kamerastreams lesen.
+- **Dateisystem (Lesen und Schreiben):** um Fotos und Hinweise lokal zu speichern und später zu lesen.
+
+Hinweis: IP-Kameras, die RTSP verwenden, benötigen FFmpeg auf diesem Computer. Ohne FFmpeg können diese Kameras keine Verbindung aufbauen (Webcams und MJPEG-Kameras sind nicht betroffen).

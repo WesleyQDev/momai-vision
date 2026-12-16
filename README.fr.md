@@ -6,7 +6,7 @@ MomAI Vision connecte votre webcam et vos caméras de sécurité à l'assistant.
 
 - Demander une description de ce que voit la caméra.
 - Recevoir une alerte quand quelqu'un apparaît dans la zone surveillée.
-- Configurer des questions automatiques, par exemple pour savoir si le portail est resté ouvert.
+- Configurer une surveillance automatique, par exemple pour être alerté quand quelqu'un apparaît ou bouge à l'entrée.
 - Suivre les caméras en direct et consulter les photos capturées.
 - Mettre la surveillance en pause et la reprendre quand vous voulez.
 
@@ -27,9 +27,13 @@ MomAI Vision connecte votre webcam et vos caméras de sécurité à l'assistant.
 
 ## Confidentialité
 
-Le traitement des images se fait sur votre ordinateur. Les photos sont enregistrées localement et la description utilise le modèle de vision local de MomAI. Les images ne sont pas envoyées aux serveurs de MomAI. Lors d'un déplacement pas à pas d'une caméra PTZ, une image réduite peut être jointe au modèle de vision actif pour que l'assistant voie le résultat ; elle n'est ni enregistrée dans la galerie ni affichée dans le chat.
+Le traitement des images se fait sur votre ordinateur. Les photos sont enregistrées localement et la description utilise le modèle de vision local de MomAI. Les images ne sont pas envoyées aux serveurs de MomAI. Les photos sont conservées 7 jours par défaut (vous pouvez définir de 1 à 90 jours), jusqu'à 200 ; les alertes sont conservées 90 jours, jusqu'à 200. Les éléments plus anciens sont supprimés automatiquement. Lors d'un déplacement pas à pas d'une caméra PTZ, une image réduite peut être jointe au modèle de vision actif pour que l'assistant voie le résultat ; elle n'est ni enregistrée dans la galerie ni affichée dans le chat.
 
 ## Autorisations
 
 - **Caméra :** pour accéder à la webcam.
 - **Réseau :** pour accéder aux caméras IP sur votre réseau local.
+- **Processus et shell :** pour exécuter des outils locaux sur cet ordinateur (comme FFmpeg) qui lisent les flux des caméras.
+- **Système de fichiers (lecture et écriture) :** pour enregistrer localement les photos et les alertes et les relire ensuite.
+
+Remarque : les caméras IP qui utilisent RTSP nécessitent FFmpeg installé sur cet ordinateur. Sans lui, ces caméras ne peuvent pas se connecter (les webcams et les caméras MJPEG ne sont pas concernées).

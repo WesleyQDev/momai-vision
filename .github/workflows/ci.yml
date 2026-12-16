@@ -8,9 +8,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -34,3 +39,8 @@ jobs:
 
       - name: Test
         run: pnpm test
+
+      - name: Smoke release ZIP
+        run: |
+          pnpm release:zip
+          node -e "const fs=require('node:fs');const zips=fs.readdirSync('release').filter(f=>f.endsWith('.zip'));if(!zips.length){console.error('no release zip produced');process.exit(1)}const body=fs.readFileSync('release/'+zips[0]).toString('latin1');for(const name of ['manifest.json','SKILL.md','package.json','runtime.js','dist/page.js','dist/panel.js','dist/mjpeg-worker.js','dist/runtime.js','dist/widget-live.js','dist/widget-last-detection.js','cv/engine.cjs','models/yolo11s.onnx']){if(!body.includes(name)){console.error('missing from release zip:',name);process.exit(1)}}console.log('release zip smoke ok:',zips[0])"
