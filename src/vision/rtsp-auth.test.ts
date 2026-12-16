@@ -44,6 +44,49 @@ describe('rtsp-auth helpers', () => {
     expect(redactCameraUrl('webcam:device-123')).toBe('webcam:device-123')
     expect(redactCameraUrl('')).toBe('')
   })
+
+  it('preserva senha com @ cru sem truncar após o separador', () => {
+    const res = parseCameraAuth('rtsp://admin:p@ss@192.168.0.4:554/onvif1')
+    expect(res.username).toBe('admin')
+    expect(res.password).toBe('p@ss')
+    expect(res.cleanUrl).toBe('rtsp://192.168.0.4:554/onvif1')
+  })
+
+  it('respeita userinfo codificado (usuário com dois-pontos e senha com @)', () => {
+    const res = parseCameraAuth('rtsp://us%3Aer:p%40ss@192.168.0.4:554/onvif1')
+    expect(res.username).toBe('us:er')
+    expect(res.password).toBe('p@ss')
+    expect(res.cleanUrl).toBe('rtsp://192.168.0.4:554/onvif1')
+    expect(buildAuthenticatedUrl('rtsp://192.168.0.4:554/onvif1', 'us:er', 'p@ss')).toBe(
+      'rtsp://us%3Aer:p%40ss@192.168.0.4:554/onvif1'
+    )
+  })
+
+  it('não aplica trim em senha ao montar URL autenticada', () => {
+    const built = buildAuthenticatedUrl('rtsp://192.168.0.4:554/onvif1', 'admin', ' pass ')
+    expect(built).toBe('rtsp://admin:%20pass%20@192.168.0.4:554/onvif1')
+  })
+
+  it('trata usuário ausente/em branco de forma consistente', () => {
+    const emptyUser = parseCameraAuth('rtsp://:secret@192.168.0.4:554/onvif1')
+    expect(emptyUser.username).toBe('')
+    expect(emptyUser.password).toBe('secret')
+    expect(buildAuthenticatedUrl('rtsp://192.168.0.4:554/onvif1', '   ', 'secret')).toBe(
+      'rtsp://admin:secret@192.168.0.4:554/onvif1'
+    )
+    expect(buildAuthenticatedUrl('rtsp://192.168.0.4:554/onvif1', '', '')).toBe(
+      'rtsp://192.168.0.4:554/onvif1'
+    )
+    expect(buildAuthenticatedUrl('rtsp://192.168.0.4:554/onvif1', 'operator', '')).toBe(
+      'rtsp://operator@192.168.0.4:554/onvif1'
+    )
+  })
+
+  it('redige senha com @ cru sem vazar o restante', () => {
+    expect(redactCameraUrl('rtsp://admin:p@ss@192.168.0.4:554/live')).toBe(
+      'rtsp://***@192.168.0.4:554/live'
+    )
+  })
 })
 
 

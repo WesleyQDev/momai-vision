@@ -3,6 +3,7 @@ import net from 'node:net'
 import os from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { normalizeUrlHost, validateCameraUrl } from './camera-url'
 
 const execFileAsync = promisify(execFile)
 
@@ -18,31 +19,14 @@ export interface DiscoveredIpCamera {
   allSuggestedUrls: string[]
 }
 
-const WS_DISCOVERY_PROBE_NVT = `<?xml version="1.0" encoding="utf-8"?>
-<Envelope xmlns:dn="http://www.onvif.org/ver10/network/wsdl" xmlns:tdn="http://www.onvif.org/ver10/network/wsdl" xmlns="http://www.w3.org/2003/05/soap-envelope">
-  <Header>
-    <wsa:MessageID xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">uuid:${generateUuid()}</wsa:MessageID>
-    <wsa:To xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>
-    <wsa:Action xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>
-  </Header>
-  <Body>
-    <Probe xmlns="http://schemas.xmlsoap.org/ws/2005/04/discovery">
-      <Types>dn:NetworkVideoTransmitter</Types>
-    </Probe>
-  </Body>
-</Envelope>`
-
-const WS_DISCOVERY_PROBE_GENERIC = `<?xml version="1.0" encoding="utf-8"?>
-<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope">
-  <Header>
-    <wsa:MessageID xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">uuid:${generateUuid()}</wsa:MessageID>
-    <wsa:To xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>
-    <wsa:Action xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>
-  </Header>
-  <Body>
-    <Probe xmlns="http://schemas.xmlsoap.org/ws/2005/04/discovery"/>
-  </Body>
-</Envelope>`
+const MAX_DISCOVERY_XML_BYTES = 65536
+const MAX_XADDRS_LENGTH = 2048
+const MAX_XADDR_ENTRY_LENGTH = 512
+const MAX_XADDR_ENTRIES = 8
+const MAX_SCOPES_LENGTH = 4096
+const MAX_SCOPE_ENTRY_LENGTH = 300
+const MAX_SCOPE_ENTRIES = 64
+export const ARP_FALLBACK_CONCURRENCY = 8
 
 function generateUuid(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -52,8 +36,74 @@ function generateUuid(): string {
   })
 }
 
+/**
+ * Gera um probe WS-Discovery novo (MessageID único por chamada). Probes
+ * constantes podiam ser deduplicados/ignorados por dispositivos.
+ */
+export function buildWsDiscoveryProbeXml(variant: 'nvt' | 'generic' = 'nvt'): string {
+  const messageId = `uuid:${generateUuid()}`
+  if (variant === 'generic') {
+    return `<?xml version="1.0" encoding="utf-8"?>
+<Envelope xmlns="http://www.w3.org/2003/05/soap-envelope">
+  <Header>
+    <wsa:MessageID xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">${messageId}</wsa:MessageID>
+    <wsa:To xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>
+    <wsa:Action xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>
+  </Header>
+  <Body>
+    <Probe xmlns="http://schemas.xmlsoap.org/ws/2005/04/discovery"/>
+  </Body>
+</Envelope>`
+  }
+  return `<?xml version="1.0" encoding="utf-8"?>
+<Envelope xmlns:dn="http://www.onvif.org/ver10/network/wsdl" xmlns:tdn="http://www.onvif.org/ver10/network/wsdl" xmlns="http://www.w3.org/2003/05/soap-envelope">
+  <Header>
+    <wsa:MessageID xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">${messageId}</wsa:MessageID>
+    <wsa:To xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">urn:schemas-xmlsoap-org:ws:2005:04:discovery</wsa:To>
+    <wsa:Action xmlns:wsa="http://schemas.xmlsoap.org/ws/2004/08/addressing">http://schemas.xmlsoap.org/ws/2005/04/discovery/Probe</wsa:Action>
+  </Header>
+  <Body>
+    <Probe xmlns="http://schemas.xmlsoap.org/ws/2005/04/discovery">
+      <Types>dn:NetworkVideoTransmitter</Types>
+    </Probe>
+  </Body>
+</Envelope>`
+}
+
+function isValidCameraHost(host: string): boolean {
+  const clean = normalizeUrlHost(host)
+  if (!clean) return false
+  const urlHost = clean.includes(':') ? `[${clean}]` : clean
+  return validateCameraUrl(`rtsp://${urlHost}:554/onvif1`).ok
+}
+
+function isSafeHttpUrl(rawUrl: string): boolean {
+  const validation = validateCameraUrl(rawUrl)
+  if (!validation.ok) return false
+  try {
+    const u = new URL(rawUrl)
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function sanitizeDisplayName(raw: string): string {
+  return raw
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 100)
+}
+
+function formatHostForUrl(host: string): string {
+  const clean = normalizeUrlHost(host)
+  return clean.includes(':') ? `[${clean}]` : clean
+}
+
 export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): DiscoveredIpCamera | null {
   if (!xml || typeof xml !== 'string') return null
+  if (xml.length > MAX_DISCOVERY_XML_BYTES) return null
 
   // Ignora respostas de computadores Windows / WSD-Print
   if (xml.includes('wsdp:Device') && xml.includes('pub:Computer')) {
@@ -64,48 +114,71 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
   const epMatch = xml.match(/<(?:\w+:)?Address[^>]*>([^<]+)<\/(?:\w+:)?Address>/i)
   const urn = epMatch ? epMatch[1].trim().slice(0, 200) : undefined
 
-  // Extract XAddrs
+  // Extract XAddrs (com limite de tamanho/quantidade de entradas)
   const xaddrsMatch = xml.match(/<(?:\w+:)?XAddrs[^>]*>([^<]+)<\/(?:\w+:)?XAddrs>/i)
-  const xaddrsRaw = xaddrsMatch ? xaddrsMatch[1].trim() : ''
-  const xaddrs = xaddrsRaw ? xaddrsRaw.split(/\s+/).filter(Boolean) : []
+  const xaddrsRaw = xaddrsMatch ? xaddrsMatch[1].trim().slice(0, MAX_XADDRS_LENGTH) : ''
+  const xaddrs = xaddrsRaw
+    ? xaddrsRaw
+        .split(/\s+/)
+        .filter((entry) => entry.length > 0 && entry.length <= MAX_XADDR_ENTRY_LENGTH)
+        .slice(0, MAX_XADDR_ENTRIES)
+    : []
 
-  // Extract scopes for hardware/name hints
+  // Extract scopes for hardware/name hints (com limite de tamanho/quantidade)
   const scopesMatch = xml.match(/<(?:\w+:)?Scopes[^>]*>([\s\S]*?)<\/(?:\w+:)?Scopes>/i)
-  const scopesRaw = scopesMatch ? scopesMatch[1].trim() : ''
-  const scopes = scopesRaw ? scopesRaw.split(/\s+/) : []
+  const scopesRaw = scopesMatch ? scopesMatch[1].trim().slice(0, MAX_SCOPES_LENGTH) : ''
+  const scopes = scopesRaw
+    ? scopesRaw
+        .split(/\s+/)
+        .filter((entry) => entry.length > 0 && entry.length <= MAX_SCOPE_ENTRY_LENGTH)
+        .slice(0, MAX_SCOPE_ENTRIES)
+    : []
 
   let extractedName = ''
   for (const s of scopes) {
     try {
       const decoded = decodeURIComponent(s)
       if (decoded.includes('onvif://www.onvif.org/name/')) {
-        extractedName = decoded.replace(/.*onvif:\/\/www\.onvif\.org\/name\//i, '').trim().slice(0, 100)
+        extractedName = sanitizeDisplayName(
+          decoded.replace(/.*onvif:\/\/www\.onvif\.org\/name\//i, '')
+        )
       } else if (!extractedName && decoded.includes('onvif://www.onvif.org/hardware/')) {
-        extractedName = decoded.replace(/.*onvif:\/\/www\.onvif\.org\/hardware\//i, '').trim().slice(0, 100)
+        extractedName = sanitizeDisplayName(
+          decoded.replace(/.*onvif:\/\/www\.onvif\.org\/hardware\//i, '')
+        )
       }
     } catch {}
   }
 
-  // Derive IP address
-  let ip = rinfoAddress
-  for (const xaddr of xaddrs) {
+  // XAddrs só são aceitos se forem http/https válidos pelo validador de câmera.
+  const validatedXaddrs = xaddrs.filter((xaddr) => isSafeHttpUrl(xaddr))
+
+  // Deriva o IP do primeiro XAddr validado; se nenhum for seguro, usa o
+  // remetente UDP somente se ele também passar pelo validador de câmera.
+  let ip = ''
+  for (const xaddr of validatedXaddrs) {
     try {
-      const u = new URL(xaddr)
-      if (u.hostname && u.hostname !== '127.0.0.1' && !u.hostname.startsWith('169.254')) {
-        ip = u.hostname
+      const host = normalizeUrlHost(new URL(xaddr).hostname)
+      if (isValidCameraHost(host)) {
+        ip = host
         break
       }
     } catch {}
   }
+  if (!ip && isValidCameraHost(rinfoAddress)) {
+    ip = normalizeUrlHost(rinfoAddress)
+  }
+  if (!ip) return null
 
   const id = urn || `onvif:${ip}`
   const name = extractedName || `Câmera ONVIF (${ip})`
-  const defaultUrl = `rtsp://${ip}:554/onvif1`
+  const urlHost = formatHostForUrl(ip)
+  const defaultUrl = `rtsp://${urlHost}:554/onvif1`
   const allSuggestedUrls = [
-    `rtsp://${ip}:554/onvif1`,
-    `rtsp://${ip}:554/onvif2`,
-    `rtsp://${ip}:554/live/ch0`,
-    `rtsp://${ip}:554/h264Preview_01_main`
+    `rtsp://${urlHost}:554/onvif1`,
+    `rtsp://${urlHost}:554/onvif2`,
+    `rtsp://${urlHost}:554/live/ch0`,
+    `rtsp://${urlHost}:554/h264Preview_01_main`
   ]
 
   return {
@@ -114,7 +187,7 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
     port: 554,
     name,
     urn,
-    xaddrs,
+    xaddrs: validatedXaddrs,
     suggestedUrl: defaultUrl,
     allSuggestedUrls
   }
@@ -168,6 +241,26 @@ export async function listArpIps(): Promise<string[]> {
     }
   } catch {}
   return ips
+}
+
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  if (items.length === 0) return results
+  const concurrency = Math.max(1, Math.min(Math.floor(limit) || 1, items.length))
+  let nextIndex = 0
+  const runners = Array.from({ length: concurrency }, async () => {
+    while (true) {
+      const index = nextIndex++
+      if (index >= items.length) break
+      results[index] = await worker(items[index], index)
+    }
+  })
+  await Promise.all(runners)
+  return results
 }
 
 /**
@@ -224,6 +317,8 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
   }
 
   // 1. Descoberta WS-Discovery via UDP em todas as interfaces
+  const bufNvt = Buffer.from(buildWsDiscoveryProbeXml('nvt'), 'utf8')
+  const bufGen = Buffer.from(buildWsDiscoveryProbeXml('generic'), 'utf8')
   await new Promise<void>((resolve) => {
     const sockets: dgram.Socket[] = []
     let closed = false
@@ -260,9 +355,6 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
             socket.setBroadcast(true)
             socket.setMulticastTTL(4)
 
-            const bufNvt = Buffer.from(WS_DISCOVERY_PROBE_NVT, 'utf8')
-            const bufGen = Buffer.from(WS_DISCOVERY_PROBE_GENERIC, 'utf8')
-
             // Multicast standard
             socket.send(bufNvt, 0, bufNvt.length, 3702, '239.255.255.250')
             socket.send(bufGen, 0, bufGen.length, 3702, '239.255.255.250')
@@ -291,34 +383,35 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
   // testa portas RTSP (554) e ONVIF (5000/8000/80) nos IPs da tabela ARP
   try {
     const arpIps = await listArpIps()
-    const candidates = arpIps.filter((ip) => !results.has(ip))
-
-    await Promise.all(
-      candidates.map(async (ip) => {
-        const hasRtsp = await probeTcpPort(ip, 554, 500)
-        const hasOnvifPort = hasRtsp || (await probeTcpPort(ip, 5000, 500)) || (await probeTcpPort(ip, 8000, 500))
-
-        if (hasRtsp || hasOnvifPort) {
-          const mac = await lookupArpMac(ip)
-          const fallbackEntry: DiscoveredIpCamera = {
-            id: `ip:${ip}`,
-            ip,
-            port: 554,
-            name: `Câmera de Rede (${ip})`,
-            mac: mac || undefined,
-            suggestedUrl: `rtsp://${ip}:554/onvif1`,
-            allSuggestedUrls: [
-              `rtsp://${ip}:554/onvif1`,
-              `rtsp://${ip}:554/onvif2`,
-              `rtsp://${ip}:554/live/ch0`
-            ]
-          }
-          if (!results.has(ip)) {
-            results.set(ip, fallbackEntry)
-          }
-        }
-      })
+    const candidates = arpIps.filter(
+      (ip) => !results.has(ip) && isValidCameraHost(ip)
     )
+
+    await mapWithConcurrency(candidates, ARP_FALLBACK_CONCURRENCY, async (ip) => {
+      const hasRtsp = await probeTcpPort(ip, 554, 500)
+      const hasOnvifPort =
+        hasRtsp || (await probeTcpPort(ip, 5000, 500)) || (await probeTcpPort(ip, 8000, 500))
+
+      if (hasRtsp || hasOnvifPort) {
+        const mac = await lookupArpMac(ip)
+        const fallbackEntry: DiscoveredIpCamera = {
+          id: `ip:${ip}`,
+          ip,
+          port: 554,
+          name: `Câmera de Rede (${ip})`,
+          mac: mac || undefined,
+          suggestedUrl: `rtsp://${ip}:554/onvif1`,
+          allSuggestedUrls: [
+            `rtsp://${ip}:554/onvif1`,
+            `rtsp://${ip}:554/onvif2`,
+            `rtsp://${ip}:554/live/ch0`
+          ]
+        }
+        if (!results.has(ip)) {
+          results.set(ip, fallbackEntry)
+        }
+      }
+    })
   } catch {}
 
   return Array.from(results.values())

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { validateCameraUrl, assertCameraUrlSafe, type LookupFn } from './camera-url'
+import {
+  validateCameraUrl,
+  assertCameraUrlSafe,
+  fetchCameraUrlSafe,
+  readResponseBytesWithLimit,
+  ResponseBodyLimitError,
+  MAX_SNAPSHOT_BODY_BYTES,
+  type LookupFn
+} from './camera-url'
 
 describe('validateCameraUrl (síncrono — esquema + literal)', () => {
   it('permite http/https e rtsp', () => {
@@ -29,9 +37,30 @@ describe('validateCameraUrl (síncrono — esquema + literal)', () => {
     expect(validateCameraUrl('http://[::1]:8080/video').ok).toBe(false)
   })
 
-  it('bloqueia hostname localhost', () => {
+  it('bloqueia hostname localhost e variações com ponto/subdomínio', () => {
     expect(validateCameraUrl('http://localhost:8080/video').ok).toBe(false)
     expect(validateCameraUrl('http://localhost.localdomain/stream').ok).toBe(false)
+    expect(validateCameraUrl('http://localhost.:8080/video').ok).toBe(false)
+    expect(validateCameraUrl('http://localhost.localdomain./stream').ok).toBe(false)
+    expect(validateCameraUrl('http://camera.localhost:8080/video').ok).toBe(false)
+    expect(validateCameraUrl('http://foo.localhost./video').ok).toBe(false)
+  })
+
+  it('bloqueia IPv6 mapeado, fe80::/10 completo, fc00::/7 e loopback mapeado', () => {
+    expect(validateCameraUrl('http://[::ffff:127.0.0.1]:8080/video').ok).toBe(false)
+    expect(validateCameraUrl('http://[::ffff:7f00:1]:8080/video').ok).toBe(false)
+    expect(validateCameraUrl('rtsp://[::ffff:7f00:1]:554/onvif1').ok).toBe(false)
+    expect(validateCameraUrl('http://[::ffff:169.254.169.254]/latest/meta-data/').ok).toBe(false)
+    expect(validateCameraUrl('http://[::ffff:a9fe:a9fe]/latest/meta-data/').ok).toBe(false)
+    expect(validateCameraUrl('http://[fe80::1]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[fe90::1]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[febf::1]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[fc00::1]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[fd00:ec2::254]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[fd12:3456::1]/').ok).toBe(false)
+    expect(validateCameraUrl('http://[ff02::1]/').ok).toBe(false)
+    // IPv6 público/global não é bloqueado pelo validador de SSRF.
+    expect(validateCameraUrl('http://[2001:db8::1]/video').ok).toBe(true)
   })
 
   it('rejeita URLs inválidas e vazias', () => {
@@ -101,5 +130,133 @@ describe('assertCameraUrlSafe (com resolução de hostname)', () => {
     expect((await assertCameraUrlSafe('http://192.168.0.5:8080/video', lookupSpy)).ok).toBe(true)
     expect((await assertCameraUrlSafe('http://169.254.169.254/', lookupSpy)).ok).toBe(false)
     expect(called).toBe(false)
+  })
+
+  it('rejeita hostname que resolve para IPv6 mapeado/fe80/fc00', async () => {
+    const mapped = await assertCameraUrlSafe(
+      'http://camera.internal/video',
+      resolveTo([{ address: '::ffff:127.0.0.1', family: 6 }])
+    )
+    expect(mapped.ok).toBe(false)
+    const linkLocal = await assertCameraUrlSafe(
+      'http://camera.internal/video',
+      resolveTo([{ address: 'fe90::1', family: 6 }])
+    )
+    expect(linkLocal.ok).toBe(false)
+    const ula = await assertCameraUrlSafe(
+      'http://camera.internal/video',
+      resolveTo([{ address: 'fd12:3456::1', family: 6 }])
+    )
+    expect(ula.ok).toBe(false)
+  })
+})
+
+describe('fetchCameraUrlSafe (redirect manual + revalidação)', () => {
+  it('rejeita URL inicial bloqueada sem chamar fetch', async () => {
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls++
+      return new Response('ok', { status: 200 })
+    }) as typeof fetch
+    await expect(
+      fetchCameraUrlSafe('http://127.0.0.1/snapshot.jpg', {}, { fetchImpl })
+    ).rejects.toThrow(/bloqueada/)
+    expect(calls).toBe(0)
+  })
+
+  it('segue redirect no mesmo host revalidando o Location', async () => {
+    const calls: Array<{ url: string; redirect?: RequestRedirect }> = []
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      calls.push({ url, redirect: init?.redirect })
+      if (calls.length === 1) {
+        return new Response(null, { status: 302, headers: { location: '/snapshot2.jpg' } })
+      }
+      return new Response('jpeg', { status: 200 })
+    }) as typeof fetch
+    const result = await fetchCameraUrlSafe(
+      'http://192.168.0.50:8080/snapshot.jpg',
+      { headers: { Authorization: 'Basic abc' } },
+      { fetchImpl }
+    )
+    expect(result.response.ok).toBe(true)
+    expect(result.finalUrl).toBe('http://192.168.0.50:8080/snapshot2.jpg')
+    expect(calls).toHaveLength(2)
+    expect(calls.every((c) => c.redirect === 'manual')).toBe(true)
+  })
+
+  it('bloqueia redirect para loopback/metadata', async () => {
+    let calls = 0
+    const fetchImpl = (async () => {
+      calls++
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'http://169.254.169.254/latest/meta-data/' }
+      })
+    }) as typeof fetch
+    await expect(
+      fetchCameraUrlSafe('http://192.168.0.50:8080/snapshot.jpg', {}, { fetchImpl })
+    ).rejects.toThrow(/redirecionamento bloqueado/)
+    expect(calls).toBe(1)
+  })
+
+  it('proíbe redirect cross-host mesmo para outro IP privado', async () => {
+    const fetchImpl = (async () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://192.168.0.99:8080/snapshot.jpg' }
+      })) as typeof fetch
+    await expect(
+      fetchCameraUrlSafe('http://192.168.0.50:8080/snapshot.jpg', {}, { fetchImpl })
+    ).rejects.toThrow(/host diferente/)
+  })
+
+  it('limita a quantidade de redirecionamentos', async () => {
+    const fetchImpl = (async (input: RequestInfo | URL) =>
+      new Response(null, {
+        status: 302,
+        headers: { location: String(input) }
+      })) as typeof fetch
+    await expect(
+      fetchCameraUrlSafe('http://192.168.0.50/snapshot.jpg', {}, { fetchImpl, maxRedirects: 2 })
+    ).rejects.toThrow(/Muitos redirecionamentos/)
+  })
+})
+
+describe('readResponseBytesWithLimit (teto de corpo)', () => {
+  it('lê resposta abaixo do limite', async () => {
+    const res = new Response(new Uint8Array([1, 2, 3]))
+    expect(Array.from(await readResponseBytesWithLimit(res, 10))).toEqual([1, 2, 3])
+  })
+
+  it('rejeita resposta acima do limite por streaming', async () => {
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(6))
+        controller.enqueue(new Uint8Array(6))
+        controller.close()
+      }
+    })
+    const res = new Response(stream)
+    await expect(readResponseBytesWithLimit(res, 10)).rejects.toBeInstanceOf(ResponseBodyLimitError)
+  })
+
+  it('rejeita por content-length antes de ler e cancela o corpo', async () => {
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(4))
+      },
+      cancel() {
+        cancelled = true
+      }
+    })
+    const res = new Response(stream, { headers: { 'content-length': '999999' } })
+    await expect(readResponseBytesWithLimit(res, 10)).rejects.toBeInstanceOf(ResponseBodyLimitError)
+    expect(cancelled).toBe(true)
+  })
+
+  it('usa teto padrão de 5MB para snapshots', () => {
+    expect(MAX_SNAPSHOT_BODY_BYTES).toBe(5 * 1024 * 1024)
   })
 })

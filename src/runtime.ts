@@ -16,7 +16,13 @@ import { LatestWinsQueue } from './vision/detect-queue'
 import { createFramePushQueue, type FramePushQueue } from './vision/frame-push'
 import { shouldPushFrame } from './vision/frame-push-gate'
 import { buildOrphanFfmpegKillScript, encodePowerShellCommand } from './vision/orphan-ffmpeg'
-import { assertCameraUrlSafe, validateCameraUrl } from './vision/camera-url'
+import {
+  assertCameraUrlSafe,
+  validateCameraUrl,
+  fetchCameraUrlSafe,
+  readResponseBytesWithLimit,
+  MAX_SNAPSHOT_BODY_BYTES
+} from './vision/camera-url'
 import {
   discoverOnvifCameras,
   lookupArpMac,
@@ -28,6 +34,7 @@ import {
   dispatchPtzCommand,
   fetchPtzPresets,
   resolveOrProbePtzEndpoint,
+  sanitizeCachedEndpoint,
   setPtzCachedEndpoint,
   type PtzDirection,
   type CachedEndpoint
@@ -786,7 +793,10 @@ async function startMjpeg(camera: CameraEntry): Promise<void> {
 
       for (const targetUrl of urlsToTry) {
         if (controller.signal.aborted) break
-        const validation = validateCameraUrl(targetUrl)
+        const validation = await assertCameraUrlSafe(targetUrl).catch(() => ({
+          ok: false as const,
+          error: 'falha ao validar URL'
+        }))
         if (!validation.ok) continue
         try {
           let reqUrl = targetUrl
@@ -805,22 +815,33 @@ async function startMjpeg(camera: CameraEntry): Promise<void> {
           // Timeout curto por candidato: não segurar a thread da webcam por 21s de TCP timeout
           // se o IP estiver com URL/path errado (ex.: rtsp /onvif1 inexistente). Cada tentativa
           // tem no máximo 3s — se falhar, tenta próximo candidato e só depois RTSP.
-          const res = await withTimeout(
-            fetch(reqUrl, { headers: reqHeaders, signal: controller.signal }),
+          // Redirect manual + revalidação de Location (mesmo host/validador SSRF).
+          const fetched = await withTimeout(
+            fetchCameraUrlSafe(reqUrl, { headers: reqHeaders, signal: controller.signal }),
             3000,
             `http candidate ${reqUrl}`
-          ).catch(() => null) as Response | null
-          if (!res || !res.ok || !res.body) continue
+          ).catch(() => null)
+          if (!fetched) continue
+          const res = fetched.response
+          reqUrl = fetched.finalUrl
+          if (!res.ok || !res.body) continue
 
           const contentType = res.headers.get('content-type') || ''
 
           // Single JPEG snapshot endpoint — muitas IPs baratas entregam JPEG estático até 1-5fps.
           // Poll adaptativo: mede duração do fetch, aplica backoff exponencial em falha e registra métrica.
           if (contentType.toLowerCase().includes('image/jpeg')) {
-            const arrayBuffer = await res.arrayBuffer()
-            entry.latest = Buffer.from(arrayBuffer)
+            let jpegBytes: Uint8Array
+            try {
+              jpegBytes = await readResponseBytesWithLimit(res, MAX_SNAPSHOT_BODY_BYTES)
+            } catch {
+              continue
+            }
+            const jpegBuffer = Buffer.from(jpegBytes)
+            if (jpegBuffer.byteLength === 0) continue
+            entry.latest = jpegBuffer
             entry.latestTs = Date.now()
-            pushIpFrameToHost(camera.id, Buffer.from(arrayBuffer))
+            pushIpFrameToHost(camera.id, jpegBuffer)
             activeUrl = targetUrl
 
             let failCount = 0
@@ -828,23 +849,34 @@ async function startMjpeg(camera: CameraEntry): Promise<void> {
               const started = Date.now()
               let ok = false
               try {
-                const snapRes = await withTimeout(
-                  fetch(reqUrl, { headers: reqHeaders, signal: controller.signal }),
+                const snapFetched = await withTimeout(
+                  fetchCameraUrlSafe(reqUrl, { headers: reqHeaders, signal: controller.signal }),
                   4000,
                   'snapshot poll'
-                ).catch(() => null) as Response | null
+                ).catch(() => null)
+                if (snapFetched) reqUrl = snapFetched.finalUrl
+                const snapRes = snapFetched?.response ?? null
+                if (snapRes && !snapRes.ok) {
+                  try { await snapRes.body?.cancel() } catch { }
+                }
                 if (snapRes && snapRes.ok) {
-                  const buf = await snapRes.arrayBuffer()
-                  const fetchMs = Date.now() - started
-                  const m = metricFor(camera.id)
-                  m.fetchMs.push(fetchMs)
-                  if (m.fetchMs.length > 30) m.fetchMs.shift()
-                  m.snapshotPollMs.push(fetchMs)
-                  if (m.snapshotPollMs.length > 30) m.snapshotPollMs.shift()
-                  entry.latest = Buffer.from(buf)
-                  entry.latestTs = Date.now()
-                  pushIpFrameToHost(camera.id, Buffer.from(buf))
-                  ok = true
+                  const jpegPollBytes = await readResponseBytesWithLimit(
+                    snapRes,
+                    MAX_SNAPSHOT_BODY_BYTES
+                  )
+                  const jpegPollBuffer = Buffer.from(jpegPollBytes)
+                  if (jpegPollBuffer.byteLength > 0) {
+                    const fetchMs = Date.now() - started
+                    const m = metricFor(camera.id)
+                    m.fetchMs.push(fetchMs)
+                    if (m.fetchMs.length > 30) m.fetchMs.shift()
+                    m.snapshotPollMs.push(fetchMs)
+                    if (m.snapshotPollMs.length > 30) m.snapshotPollMs.shift()
+                    entry.latest = jpegPollBuffer
+                    entry.latestTs = Date.now()
+                    pushIpFrameToHost(camera.id, jpegPollBuffer)
+                    ok = true
+                  }
                 }
               } catch { }
               if (controller.signal.aborted) break
@@ -5443,6 +5475,7 @@ async function toolControlPtz(args: {
   }
 
   const action = args.action || 'step'
+  const preferHttps = /^https:\/\//i.test(String(resolved.camera?.url || ''))
   const result = await dispatchPtzCommand({
     host: resolved.host,
     action,
@@ -5451,24 +5484,32 @@ async function toolControlPtz(args: {
     durationMs: typeof args.durationMs === 'number' ? args.durationMs : undefined,
     presetToken: args.presetToken,
     username: resolved.username,
-    password: resolved.password
+    password: resolved.password,
+    preferHttps
   })
 
-  // Persiste endpoint descoberto para acessos futuros instantâneos
+  // Persiste endpoint descoberto para acessos futuros instantâneos (sempre revalidado)
   if (result.ok && result.serviceUrl && bridge) {
-    const discoveredUrl = result.serviceUrl
-    void (async () => {
-      try {
-        const stored = ((await bridge.storage.get('ptz_endpoints')) || {}) as Record<string, CachedEndpoint>
-        if (!stored[resolved.host] || stored[resolved.host].serviceUrl !== discoveredUrl) {
-          stored[resolved.host] = {
-            serviceUrl: discoveredUrl,
-            profileToken: result.profileToken || 'IPCProfilesToken0'
+    const safeEndpoint = sanitizeCachedEndpoint(resolved.host, {
+      serviceUrl: result.serviceUrl,
+      profileToken: result.profileToken || 'IPCProfilesToken0'
+    })
+    if (safeEndpoint) {
+      void (async () => {
+        try {
+          const stored = ((await bridge.storage.get('ptz_endpoints')) || {}) as Record<string, CachedEndpoint>
+          const current = sanitizeCachedEndpoint(resolved.host, stored[resolved.host])
+          if (
+            !current ||
+            current.serviceUrl !== safeEndpoint.serviceUrl ||
+            current.profileToken !== safeEndpoint.profileToken
+          ) {
+            stored[resolved.host] = safeEndpoint
+            await bridge.storage.set('ptz_endpoints', stored)
           }
-          await bridge.storage.set('ptz_endpoints', stored)
-        }
-      } catch { }
-    })()
+        } catch { }
+      })()
+    }
   }
 
   // A bounded step is the one movement where visual feedback helps: hand the
@@ -5500,7 +5541,8 @@ async function toolGetPtzPresets(args: { cameraId?: string; camera?: string; nam
     return { ok: false, error: `Câmera IP não encontrada: ${targetId || 'desconhecida'}`, presets: [] }
   }
 
-  return fetchPtzPresets(resolved.host, resolved.username, resolved.password)
+  const preferHttps = /^https:\/\//i.test(String(resolved.camera?.url || ''))
+  return fetchPtzPresets(resolved.host, resolved.username, resolved.password, { preferHttps })
 }
 
 const tools: Record<string, (args: any) => Promise<unknown>> = {
@@ -5551,7 +5593,8 @@ function ensureInitialized(): Promise<void> {
         if (bridge) {
           const stored = ((await bridge.storage.get('ptz_endpoints')) || {}) as Record<string, CachedEndpoint>
           for (const [h, ep] of Object.entries(stored)) {
-            if (ep && ep.serviceUrl) setPtzCachedEndpoint(h, ep)
+            const safeEndpoint = sanitizeCachedEndpoint(h, ep)
+            if (safeEndpoint) setPtzCachedEndpoint(h, safeEndpoint)
           }
         }
       } catch { }
