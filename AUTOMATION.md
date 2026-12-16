@@ -67,7 +67,7 @@ O MomAI Vision é o motor de percepção visual local do assistente. Ele analisa
 
 ## Tempo de Monitoramento via Automação
 
-O tempo de negócio mora na automação e é propagado para o sensoriamento: `policy.cooldownSeconds` vira o intervalo entre alertas do monitor `auto-` (mínimo 5s; monitores manuais mantêm 10s–3600s) e `weekdays`/`startTime`/`endTime` + condições `time_window` viram a janela de vigilância. Não configure tempo com `update_monitoring` para regras do Hub — configure na automação.
+O tempo de negócio mora na automação e é propagado para o sensoriamento: `policy.cooldownSeconds` vira o intervalo entre alertas do monitor `auto-` (5–3600s; monitores manuais mantêm 10–3600s, com padrão de 300s) e `weekdays`/`startTime`/`endTime` + condições `time_window` viram a janela de vigilância. Não configure tempo com `update_monitoring` para regras do Hub — configure na automação.
 
 Exemplo (voltar a monitorar depois de 20s): `trigger_id: "momai-vision.vision_alert"` + filtro `className: "person"` + `policy: { "cooldownSeconds": 20 }`.
 

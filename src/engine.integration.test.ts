@@ -4,12 +4,35 @@
  */
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { encode } from 'jpeg-js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const ENGINE_PATH = path.join(root, 'dist', 'cv', 'engine.cjs')
+
+/**
+ * Fail-fast prerequisite check (QA-03): without a prior `pnpm build` the
+ * suite used to hang until the 90s engine-ready timeout with an opaque
+ * message. Report every missing build output up front instead.
+ */
+const REQUIRED_BUILD_OUTPUTS = [
+  ENGINE_PATH,
+  path.join(root, 'dist', 'cv', 'ort-wasm-simd-threaded.wasm'),
+  path.join(root, 'dist', 'cv', 'ort-wasm-simd-threaded.mjs'),
+  path.join(root, 'dist', 'models', 'yolo11s.onnx')
+]
+
+function assertBuildOutputsPresent(): void {
+  const missing = REQUIRED_BUILD_OUTPUTS.filter((file) => !existsSync(file))
+  if (missing.length > 0) {
+    const relative = missing.map((file) => `  - ${path.relative(root, file)}`)
+    throw new Error(
+      `CV engine integration prerequisites are missing; run \`pnpm build\` first.\nMissing:\n${relative.join('\n')}`
+    )
+  }
+}
 
 function makeFixtureJpeg(): string {
   const width = 320
@@ -43,6 +66,7 @@ describe('CV engine (YOLO11n headless)', () => {
   }
 
   beforeAll(async () => {
+    assertBuildOutputsPresent()
     child = spawn(process.execPath, [ENGINE_PATH], { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] })
     child.on('message', (msg: unknown) => {
       const m = msg as { id?: string }
@@ -74,25 +98,43 @@ describe('CV engine (YOLO11n headless)', () => {
   it(
     'detects on a synthetic frame and returns normalized COCO boxes',
     async () => {
-      const result = (await send('detect', { jpegBase64: makeFixtureJpeg() })) as {
+      type DetectResult = {
         boxes: Array<{ className: string; confidence: number; x1: number; y1: number; x2: number; y2: number }>
         ms?: number
         error?: string
       }
+      const fixture = makeFixtureJpeg()
+      const result = (await send('detect', { jpegBase64: fixture })) as DetectResult
       expect(result.error).toBeUndefined()
       expect(Array.isArray(result.boxes)).toBe(true)
+      // The engine always reports inference time on success — assert it
+      // unconditionally instead of only when present (QA-04: a conditional
+      // assert passes vacuously when the field disappears).
+      expect(typeof result.ms).toBe('number')
+      expect(result.ms).toBeGreaterThan(0)
       for (const box of result.boxes) {
+        expect(typeof box.className).toBe('string')
         expect(box.className).toBeTruthy()
         expect(box.confidence).toBeGreaterThan(0)
+        expect(box.confidence).toBeLessThanOrEqual(1)
         expect(box.x1).toBeGreaterThanOrEqual(0)
+        expect(box.y1).toBeGreaterThanOrEqual(0)
         expect(box.x1).toBeLessThanOrEqual(1)
-        expect(box.y2).toBeLessThanOrEqual(1)
+        expect(box.y1).toBeLessThanOrEqual(1)
         expect(box.x2).toBeGreaterThanOrEqual(box.x1)
         expect(box.y2).toBeGreaterThanOrEqual(box.y1)
+        expect(box.x2).toBeLessThanOrEqual(1)
+        expect(box.y2).toBeLessThanOrEqual(1)
       }
-      if (result.ms !== undefined) {
-        expect(result.ms).toBeGreaterThan(0)
-      }
+      // Repeatability: the same frame through the loaded session must yield
+      // identical boxes. The gradient fixture legitimately produces zero
+      // detections, so "some box exists" cannot be asserted — an identical
+      // second inference proves the WASM session really ran twice.
+      const again = (await send('detect', { jpegBase64: fixture })) as DetectResult
+      expect(again.error).toBeUndefined()
+      expect(typeof again.ms).toBe('number')
+      expect(again.ms).toBeGreaterThan(0)
+      expect(again.boxes).toEqual(result.boxes)
     },
     60000
   )

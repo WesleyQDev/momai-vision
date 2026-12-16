@@ -5,14 +5,20 @@
  * runtime, UI bundles, CV assets) plus a .sha256 checksum file.
  */
 
-import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { createRequire } from 'node:module'
+
+// Defined at the top on purpose: `collectFiles` below uses `require('node:fs')`
+// via hoisted function declaration call at runtime — defining it here (before
+// any function is invoked) removes the TDZ hazard of the old layout, where
+// `require` was only initialized near the bottom of the file.
+const require = createRequire(import.meta.url)
 
 const root = join(process.cwd())
 const dist = join(root, 'dist')
+const EXPECTED_MANIFEST_ID = 'momai-vision'
 
 // Minimal ZIP writer (no external deps): stored (uncompressed) entries.
 // The archive contains mostly already-compressed media (wasm/onnx/jpeg),
@@ -35,10 +41,25 @@ function crc32(buf) {
   return (crc ^ -1) >>> 0
 }
 
-function dosDateTime(date = new Date()) {
+/**
+ * Reproducible DOS timestamp for ZIP entries (QA-10).
+ *
+ * Uses `SOURCE_DATE_EPOCH` (seconds since the Unix epoch) when defined and
+ * valid; otherwise falls back to the fixed DOS epoch (1980-01-01T00:00:00Z) —
+ * never the wall clock. All fields are read in UTC so the archive bytes do
+ * not depend on the building machine's timezone, and the year is clamped to
+ * the DOS range (1980–2107).
+ */
+function zipDateTime() {
+  const epochSeconds = Number(process.env.SOURCE_DATE_EPOCH)
+  let date = Number.isFinite(epochSeconds) && epochSeconds >= 0
+    ? new Date(epochSeconds * 1000)
+    : new Date(Date.UTC(1980, 0, 1, 0, 0, 0))
+  if (date.getUTCFullYear() < 1980) date = new Date(Date.UTC(1980, 0, 1, 0, 0, 0))
+  if (date.getUTCFullYear() > 2107) date = new Date(Date.UTC(2107, 11, 31, 23, 59, 58))
   return [
-    ((date.getFullYear() - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate(),
-    (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1)
+    ((date.getUTCFullYear() - 1980) << 9) | ((date.getUTCMonth() + 1) << 5) | date.getUTCDate(),
+    (date.getUTCHours() << 11) | (date.getUTCMinutes() << 5) | (date.getUTCSeconds() >> 1)
   ]
 }
 
@@ -46,7 +67,7 @@ function buildZip(files) {
   const chunks = []
   const central = []
   let offset = 0
-  const [dosDate, dosTime] = dosDateTime()
+  const [dosDate, dosTime] = zipDateTime()
 
   for (const { path: name, data } of files) {
     const crc = crc32(data)
@@ -116,36 +137,99 @@ function collectFiles(dir, prefix = '') {
   return out
 }
 
-const require = createRequire(import.meta.url)
+function fail(message) {
+  console.error(`[release-zip] ${message}`)
+  process.exit(1)
+}
+
+/**
+ * Manifest-relative bundle paths that must exist in the archive (QA-01):
+ * everything the manifest declares (`backgroundScript`, `ui.page`, `ui.panel`,
+ * `ui.widgets[].entry`) plus the always-required bundles — notably
+ * `dist/mjpeg-worker.js`, which `page.js` references via
+ * `new URL('./mjpeg-worker.js', import.meta.url)` (without it the MJPEG
+ * preview loses its Web Worker and falls back to the inline parser), and the
+ * widget bundles derived from the manifest (`dist/widget-live.js`,
+ * `dist/widget-last-detection.js`, …).
+ */
+function requiredBundleEntries(manifest) {
+  const entries = []
+  const push = (entry) => {
+    if (typeof entry !== 'string' || !entry.trim()) return
+    const normalized = entry.split('\\').join('/')
+    if (!entries.includes(normalized)) entries.push(normalized)
+  }
+  push(manifest.backgroundScript)
+  push(manifest.ui?.page)
+  push(manifest.ui?.panel)
+  for (const widget of manifest.ui?.widgets || []) push(widget?.entry)
+  for (const name of ['dist/page.js', 'dist/panel.js', 'dist/mjpeg-worker.js', 'dist/runtime.js']) push(name)
+  return entries
+}
 
 async function main() {
-  if (!existsSync(join(dist, 'runtime.js')) || !existsSync(join(dist, 'page.js')) || !existsSync(join(dist, 'panel.js'))) {
-    console.error('[release-zip] run `pnpm build` first')
-    process.exit(1)
-  }
-
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
   const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf-8'))
-  const version = process.env.MOMAI_VISION_VERSION || pkg.version || '1.0.0'
+
+  // --- Identity/version gates: fail BEFORE writing anything (QA-10) ---
+  if (manifest.id !== EXPECTED_MANIFEST_ID) {
+    fail(`unexpected manifest.id ${JSON.stringify(manifest.id)} (expected ${JSON.stringify(EXPECTED_MANIFEST_ID)})`)
+  }
+  const envVersion = (process.env.MOMAI_VISION_VERSION || '').trim()
+  if (!manifest.version) fail('manifest.json is missing "version"')
+  if (!pkg.version) fail('package.json is missing "version"')
+  if (manifest.version !== pkg.version) {
+    fail(`version mismatch: manifest.json=${manifest.version} package.json=${pkg.version} — bump both together`)
+  }
+  if (envVersion && envVersion !== pkg.version) {
+    fail(`version mismatch: MOMAI_VISION_VERSION=${envVersion} package.json/manifest.json=${pkg.version}`)
+  }
+  const version = envVersion || pkg.version
+
+  // --- Derive the file list from the manifest and validate it all up front ---
+  const bundleEntries = requiredBundleEntries(manifest)
+  const missing = []
+  for (const entry of bundleEntries) {
+    // Entries are archive-relative paths; refuse anything escaping the repo.
+    const absolute = resolve(join(root, entry))
+    if (absolute !== root && !absolute.startsWith(root + sep)) {
+      fail(`manifest entry escapes the extension root: ${entry}`)
+    }
+    if (!existsSync(absolute)) missing.push(entry)
+  }
+  for (const dir of ['cv', 'models']) {
+    if (!existsSync(join(dist, dir))) missing.push(`dist/${dir}/`)
+  }
+  for (const name of ['manifest.json', 'SKILL.md', 'package.json']) {
+    if (!existsSync(join(root, name))) missing.push(name)
+  }
+  if (missing.length > 0) {
+    fail(`missing required release files (run \`pnpm build\` first):\n${missing.map((m) => `  - ${m}`).join('\n')}`)
+  }
+
   const outDir = join(root, 'release')
   mkdirSync(outDir, { recursive: true })
   const outFile = join(outDir, `momai-vision-v${version}.zip`)
 
-  const files = [
-    { path: 'manifest.json', data: readFileSync(join(root, 'manifest.json')) },
-    { path: 'SKILL.md', data: readFileSync(join(root, 'SKILL.md')) },
-    { path: 'package.json', data: readFileSync(join(root, 'package.json')) },
-    { path: 'runtime.js', data: readFileSync(join(dist, 'runtime.js')) },
-    ...collectFiles(join(dist, 'cv'), 'cv/'),
-    ...collectFiles(join(dist, 'models'), 'models/')
-  ]
-  // UI bundles land in dist/ inside the archive. `mjpeg-worker.js` é
-  // referenciado pelo page.js via `new URL('./mjpeg-worker.js', import.meta.url)`
-  // — sem ele no ZIP, o preview MJPEG não tem Web Worker e cai no parser inline.
-  for (const name of ['page.js', 'panel.js', 'mjpeg-worker.js']) {
-    const full = join(dist, name)
-    if (existsSync(full)) files.push({ path: `dist/${name}`, data: readFileSync(full) })
+  const byArchivePath = new Map()
+  const add = (archivePath, absolutePath) => {
+    if (!byArchivePath.has(archivePath)) {
+      byArchivePath.set(archivePath, { path: archivePath, data: readFileSync(absolutePath) })
+    }
   }
+  add('manifest.json', join(root, 'manifest.json'))
+  add('SKILL.md', join(root, 'SKILL.md'))
+  add('package.json', join(root, 'package.json'))
+  for (const entry of bundleEntries) add(entry, resolve(join(root, entry)))
+  // Legacy layout: the host also expects the worker at the archive root.
+  add('runtime.js', join(dist, 'runtime.js'))
+  for (const file of collectFiles(join(dist, 'cv'), 'cv/')) {
+    if (!byArchivePath.has(file.path)) byArchivePath.set(file.path, file)
+  }
+  for (const file of collectFiles(join(dist, 'models'), 'models/')) {
+    if (!byArchivePath.has(file.path)) byArchivePath.set(file.path, file)
+  }
+  const files = [...byArchivePath.values()]
 
   const zip = buildZip(files)
   writeFileSync(outFile, zip)
@@ -154,12 +238,8 @@ async function main() {
   writeFileSync(`${outFile}.sha256`, `${sha}  ${outFile.split(/[\\/]/).pop()}\n`)
 
   const mb = (zip.length / 1024 / 1024).toFixed(1)
-  console.log(`[release-zip] ${outFile} (${mb} MB)`)
+  console.log(`[release-zip] ${outFile} (${mb} MB, ${files.length} entries)`)
   console.log(`[release-zip] sha256: ${sha}`)
-  if (manifest.id !== 'momai-vision') {
-    console.error('[release-zip] unexpected manifest id')
-    process.exit(1)
-  }
 }
 
 main().catch((err) => {

@@ -71,7 +71,7 @@ monitoramento com alertas — funcionando de forma 100% local.
 - `motion` — movimento (absdiff); `sensitivity`: low/med/high; `minArea`.
 - `object` — detecção COCO: `className` (person, cat, dog, car…), `minConfidence`, `present`.
 - `presence`/`absence` — `className` (default person), `event`: entered/left/still_present, `windowSec`.
-- `cooldownSec` — intervalo mínimo entre alertas do mesmo monitor (padrão 300 = 5min; aceita desde 10s).
+- `cooldownSec` — intervalo mínimo entre alertas do mesmo monitor manual (10–3600s; padrão 300 = 5min). Monitores criados por automação aceitam mínimo menor, de 5s — veja AUTOMATION.md.
 - `schedule.days`: 0-6 (domingo=0).
 
 ## Edição de Monitoramento (update_monitoring)
@@ -123,5 +123,5 @@ Para alterar um monitoramento existente (ex.: "mude o tempo do alerta da garagem
 ## Privacidade
 
 - Frames ficam só em memória (nunca em disco).
-- Snapshots ficam no diretório local da extensão (7 dias / máx 200 / 100MB, configurável).
+- Snapshots ficam no diretório local da extensão (padrão 7 dias, configurável de 1 a 90 dias; máx. 200). Alertas ficam por 90 dias (máx. 200).
 - Visão e detecção são 100% locais. Exceção: quando o modelo ativo suporta visão, um frame reduzido do `step` de PTZ é anexado ao modelo (sem salvar na galeria e sem aparecer no chat) para que o assistente veja o resultado do movimento. Sem suporte a visão, o frame é descartado.
