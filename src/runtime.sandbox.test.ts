@@ -853,12 +853,24 @@ describe('runtime.js as a persistent worker (host contract)', () => {
       expect(stored[cleanUrl]?.username).toBe('admin')
       expect(stored[cleanUrl]?.vault).toBe(true)
 
-      // The credential is recoverable through the UI helper, never through ids.
+      // The UI helper exposes only credential metadata, never the secret itself.
       const credential = (await execute({
         toolName: 'get_camera_credentials',
         args: { url: cleanUrl }
-      })) as { ok: boolean; username?: string; password?: string }
-      expect(credential).toMatchObject({ ok: true, username: 'admin', password: 'secret' })
+      })) as {
+        ok: boolean
+        username?: string
+        password?: string
+        hasPassword?: boolean
+        hasCredential?: boolean
+      }
+      expect(credential).toMatchObject({
+        ok: true,
+        username: 'admin',
+        hasPassword: true,
+        hasCredential: true
+      })
+      expect(credential.password).toBeUndefined()
     },
     120000
   )
