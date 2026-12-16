@@ -119,7 +119,11 @@
   "backgroundScript": "dist/runtime.js",
   "permissions": [
     "camera",
-    "network"
+    "network",
+    "process",
+    "shell",
+    "filesystem:read",
+    "filesystem:write"
   ],
   "ui": {
     "page": "dist/page.js",
@@ -184,6 +188,21 @@
       "label": "Alerta de Detecção da Câmera",
       "priority": 100,
       "fields": {
+        "cameraId": {
+          "label": "ID da Câmera",
+          "type": "string",
+          "description": "ID da câmera que gerou o alerta"
+        },
+        "canonicalCameraId": {
+          "label": "ID Canônico da Câmera",
+          "type": "string",
+          "description": "ID interno canônico da câmera monitorada"
+        },
+        "camera": {
+          "label": "Câmera",
+          "type": "string",
+          "description": "Alias da câmera no payload de automação"
+        },
         "cameraName": {
           "label": "Câmera Monitorada",
           "type": "string",
@@ -191,6 +210,16 @@
           "x-options-source": {
             "tool": "list_cameras"
           }
+        },
+        "monitorId": {
+          "label": "ID do Monitoramento",
+          "type": "string",
+          "description": "ID do monitoramento que disparou o alerta"
+        },
+        "monitorLabel": {
+          "label": "Rótulo do Monitoramento",
+          "type": "string",
+          "description": "Rótulo configurado para o monitoramento"
         },
         "className": {
           "label": "Objeto / Detecção Alvo",
@@ -274,6 +303,49 @@
             }
           ]
         },
+        "triggeredByDetail": {
+          "label": "Tipo de Disparo (detalhado)",
+          "type": "string",
+          "description": "Valor original detalhado do disparo (ex.: object:person, presence:entered)"
+        },
+        "confidence": {
+          "label": "Confiança",
+          "type": "number",
+          "description": "Confiança da detecção (0 a 1)"
+        },
+        "boxes": {
+          "label": "Caixas de Detecção",
+          "type": "array",
+          "description": "Caixas de detecção associadas ao alerta",
+          "items": {
+            "type": "object",
+            "properties": {
+              "className": {
+                "type": "string"
+              },
+              "confidence": {
+                "type": "number"
+              },
+              "x1": {
+                "type": "number"
+              },
+              "y1": {
+                "type": "number"
+              },
+              "x2": {
+                "type": "number"
+              },
+              "y2": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        "snapshotId": {
+          "label": "ID do Snapshot",
+          "type": "string",
+          "description": "ID do snapshot salvo na galeria"
+        },
         "description": {
           "label": "Descrição",
           "type": "string"
@@ -281,6 +353,32 @@
         "ts": {
           "label": "Horário",
           "type": "number"
+        },
+        "actions": {
+          "label": "Ações do Alerta",
+          "type": "array",
+          "description": "Ações configuradas para o monitoramento",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "target": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "args": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "target",
+              "tool"
+            ]
+          }
         },
         "imageDataUri": {
           "label": "Imagem",
@@ -290,6 +388,11 @@
           "label": "Imagem com boxes",
           "type": "image",
           "description": "Snapshot com as caixas de detecção desenhadas (só quando há detecções)"
+        },
+        "tts": {
+          "label": "Fala do Alerta",
+          "type": "string",
+          "description": "Texto de fala gerado para o alerta"
         }
       }
     },
@@ -326,7 +429,8 @@
   "tools": [
     {
       "name": "control_ptz",
-      "description": "Controla câmeras IP motorizadas (PTZ). Use action \"step\" para mover uma quantidade controlada (a câmera para sozinha no fim), \"status\" para ler a posição atual (pan/tilt/zoom), \"preset\" para ir a uma posição salva, \"home\" para recentralizar e \"stop\" para interromper. Após um step, um frame reduzido é anexado ao seu contexto quando o modelo suporta visão. Depois de mover, não capture nem exiba prints por conta própria: o usuário está vendo o vídeo ao vivo.",
+      "description": "Controla câmeras IP motorizadas (PTZ). Use action \"step\" para mover uma quantidade controlada (a câmera para sozinha no fim), \"move\" para movimento contínuo, \"status\" para ler a posição atual (pan/tilt/zoom), \"preset\" para ir a uma posição salva, \"home\" para recentralizar, \"warmup\" para preaquecer o canal ONVIF e \"stop\" para interromper. Após um step, um frame reduzido é anexado ao seu contexto quando o modelo suporta visão. Depois de mover, não capture nem exiba prints por conta própria: o usuário está vendo o vídeo ao vivo.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -334,16 +438,26 @@
             "type": "string",
             "description": "ID exato ou nome da câmera a controlar."
           },
+          "camera": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          },
+          "name": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          },
           "action": {
             "type": "string",
             "enum": [
               "step",
+              "move",
               "status",
               "stop",
               "home",
-              "preset"
+              "preset",
+              "warmup"
             ],
-            "description": "Ação a executar: step (passo com parada automática), status (posição atual), stop, home ou preset."
+            "description": "Ação a executar: step (passo com parada automática), move (movimento contínuo), status (posição atual), stop, home, preset ou warmup (preaquecimento ONVIF)."
           },
           "direction": {
             "type": "string",
@@ -355,7 +469,7 @@
               "zoom_in",
               "zoom_out"
             ],
-            "description": "Direção do movimento (obrigatória para step)."
+            "description": "Direção do movimento (obrigatória para step/move)."
           },
           "durationMs": {
             "type": "number",
@@ -378,11 +492,26 @@
     },
     {
       "name": "list_cameras",
-      "description": "Lista as câmeras disponíveis (webcam e IP/MJPEG) com status online e monitors ativos."
+      "description": "Lista as câmeras disponíveis (webcam e IP/MJPEG) com status online e monitors ativos.",
+      "permission": "allow",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "boolean",
+            "description": "Inclui webcams e câmeras IP conhecidas além das configuradas."
+          },
+          "includeDiscovered": {
+            "type": "boolean",
+            "description": "Inclui webcams e câmeras IP descobertas além das configuradas."
+          }
+        }
+      }
     },
     {
       "name": "capture_snapshot",
       "description": "Tira uma foto de uma CÂMERA (webcam ou IP), nunca da tela do computador, e salva na galeria. Não exibe nada no chat. Só chame show_snapshot depois se o usuário pedir para ver a foto. Quando o usuário nomear uma câmera, SEMPRE passe o cameraId exato retornado por list_cameras (ou o nome dela, ex.: 'caza'). Se o usuário não especificar, pode omitir o argumento para usar a câmera padrão.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -404,6 +533,7 @@
     {
       "name": "show_snapshot",
       "description": "Mostra AO USUÁRIO, no chat, um print já capturado. Use somente quando o usuário pedir para ver a câmera/uma foto ou para entregar o resultado final de uma captura — no máximo uma vez por pedido. Não use como feedback interno, progresso ou verificação de movimento: a ferramenta não descreve a imagem para você. Sem snapshotId, mostra o print mais recente da câmera indicada ou o mais recente da galeria.",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {
@@ -425,6 +555,7 @@
     {
       "name": "update_monitoring",
       "description": "Edita as configurações de um monitoramento ativo existente (como alterar triggers, schedule, cooldownSec, câmera ou rótulo). Use get_status ou list_cameras para obter o monitorId.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -543,9 +674,23 @@
             "items": {
               "type": "object",
               "properties": {
-                "action_id": { "type": "string" },
-                "params": { "type": "object" }
-              }
+                "id": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "target",
+                "tool"
+              ]
             }
           }
         },
@@ -557,6 +702,7 @@
     {
       "name": "pause_monitoring",
       "description": "Pausa um monitoramento sem excluir (monitorId ou all:true). O monitoramento para de executar e o card some, mas os dados e configurações permanecem salvos e podem ser retomados depois (resume_monitoring) ou excluídos (stop_monitoring).",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -574,6 +720,7 @@
     {
       "name": "resume_monitoring",
       "description": "Retoma um monitoramento pausado (monitorId ou all:true), reativando a execução e as notificações.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -591,6 +738,7 @@
     {
       "name": "stop_monitoring",
       "description": "EXCLUI um monitoramento definitivamente, removendo seus dados e configurações (monitorId ou all:true). Para apenas interromper mantendo os dados salvos, use pause_monitoring.",
+      "permission": "ask",
       "parameters": {
         "type": "object",
         "properties": {
@@ -605,11 +753,17 @@
     },
     {
       "name": "get_status",
-      "description": "Status dos monitors ativos por câmera e conectividade das câmeras."
+      "description": "Status dos monitors ativos por câmera e conectividade das câmeras.",
+      "permission": "allow",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
     },
     {
       "name": "list_snapshots",
       "description": "Lista as fotos da galeria das câmeras (mais recentes primeiro).",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {
@@ -622,6 +776,7 @@
     {
       "name": "show_overlay",
       "description": "Exibe o overlay/card flutuante visual da câmera com a foto limpa do alerta, sem caixas por padrão (ação padrão do MomAI Vision para alertas visuais).",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {
@@ -647,12 +802,24 @@
             "items": {
               "type": "object",
               "properties": {
-                "className": { "type": "string" },
-                "confidence": { "type": "number" },
-                "x1": { "type": "number" },
-                "y1": { "type": "number" },
-                "x2": { "type": "number" },
-                "y2": { "type": "number" }
+                "className": {
+                  "type": "string"
+                },
+                "confidence": {
+                  "type": "number"
+                },
+                "x1": {
+                  "type": "number"
+                },
+                "y1": {
+                  "type": "number"
+                },
+                "x2": {
+                  "type": "number"
+                },
+                "y2": {
+                  "type": "number"
+                }
               }
             }
           },
@@ -670,6 +837,539 @@
           }
         }
       }
+    },
+    {
+      "name": "configure",
+      "description": "Comando interno da UI: lê ou atualiza configurações da extensão (retenção, câmeras IP, seleção, pausas, zonas, exibição e ações).",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "retentionDays": {
+            "type": "number",
+            "description": "Dias de retenção dos snapshots (1 a 90)."
+          },
+          "maxSnapshots": {
+            "type": "number",
+            "description": "Quantidade máxima de snapshots mantidos (até 200)."
+          },
+          "ipCameras": {
+            "type": "array",
+            "description": "Lista completa de câmeras IP configuradas.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "username": {
+                  "type": "string"
+                },
+                "password": {
+                  "type": "string"
+                },
+                "transport": {
+                  "type": "string",
+                  "enum": [
+                    "tcp",
+                    "udp"
+                  ]
+                },
+                "previewWidth": {
+                  "type": "number"
+                },
+                "codec": {
+                  "type": "string",
+                  "enum": [
+                    "h264",
+                    "h265"
+                  ]
+                },
+                "economyMode": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "url"
+              ]
+            }
+          },
+          "selectedCameras": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pausedCameras": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sendActions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "target",
+                "tool"
+              ]
+            }
+          },
+          "detectionZones": {
+            "type": "object",
+            "description": "Zonas de detecção por id de câmera.",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "number"
+                  },
+                  "y": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ]
+              }
+            }
+          },
+          "showBoxes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "showZones": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "frame_pump",
+      "description": "Comando interno da UI: envia um frame para detecção de objetos e devolve as detecções em cache.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "jpegBase64": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "clear_alerts",
+      "description": "Comando interno da UI: remove todo o histórico de alertas.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "clear_camera_cache",
+      "description": "Comando interno da UI: limpa o cache e as conexões de câmera (RTSP/FFmpeg), opcionalmente de uma câmera específica.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "cameraName": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "resetAll": {
+            "type": "boolean"
+          }
+        }
+      }
+    },
+    {
+      "name": "clear_snapshots",
+      "description": "Comando interno da UI: remove todos os snapshots da galeria.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "delete_alert",
+      "description": "Comando interno da UI: remove um alerta do histórico por id, horário e/ou câmera.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "alertId": {
+            "type": "string"
+          },
+          "ts": {
+            "type": "number"
+          },
+          "cameraId": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_snapshot",
+      "description": "Comando interno da UI: remove um snapshot da galeria pelo id.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "snapshotId": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string",
+            "description": "Alias de snapshotId aceito pelo runtime."
+          }
+        }
+      }
+    },
+    {
+      "name": "discover_cameras",
+      "description": "Comando interno da UI: descobre câmeras ONVIF na rede local.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "timeoutMs": {
+            "type": "number",
+            "description": "Tempo máximo de descoberta em milissegundos (até 5000)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_camera_credentials",
+      "description": "Comando interno da UI: devolve as credenciais salvas de uma câmera para preencher o formulário de edição.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "URL limpa da câmera IP."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_frame",
+      "description": "Comando interno da UI: devolve o frame JPEG mais recente de uma câmera selecionada.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameraId"
+        ]
+      }
+    },
+    {
+      "name": "list_alerts",
+      "description": "Comando interno da UI: lista o histórico de alertas.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "name": "reload_camera",
+      "description": "Comando interno da UI: recria a fonte de uma câmera e aguarda um novo frame.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "cameraName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameraId"
+        ]
+      }
+    },
+    {
+      "name": "start_monitoring",
+      "description": "Comando interno da UI: inicia um novo monitoramento para uma câmera.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "camera": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          },
+          "name": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          },
+          "content": {
+            "type": "string",
+            "description": "Texto legado aceito pelo runtime para identificar câmera/gatilho."
+          },
+          "query": {
+            "type": "string",
+            "description": "Alias legado de content aceito pelo runtime."
+          },
+          "input": {
+            "type": "string",
+            "description": "Alias legado de content aceito pelo runtime."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Alias legado de content aceito pelo runtime."
+          },
+          "detect": {
+            "type": "string",
+            "description": "Atalho legado de gatilho aceito pelo runtime."
+          },
+          "detection": {
+            "type": "string",
+            "description": "Alias legado de detect aceito pelo runtime."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "Alias legado de detect aceito pelo runtime."
+          },
+          "triggers": {
+            "type": "array",
+            "description": "Lista de gatilhos do monitoramento.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "motion",
+                    "object",
+                    "presence",
+                    "absence"
+                  ]
+                },
+                "className": {
+                  "type": "string"
+                },
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "entered",
+                    "left",
+                    "still_present"
+                  ]
+                },
+                "sensitivity": {
+                  "type": "string",
+                  "enum": [
+                    "low",
+                    "med",
+                    "high"
+                  ]
+                },
+                "minArea": {
+                  "type": "number"
+                },
+                "minConfidence": {
+                  "type": "number"
+                },
+                "present": {
+                  "type": "boolean"
+                },
+                "windowSec": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          },
+          "schedule": {
+            "type": "object",
+            "properties": {
+              "days": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              },
+              "start": {
+                "type": "string"
+              },
+              "end": {
+                "type": "string"
+              }
+            }
+          },
+          "cooldownSec": {
+            "type": "number",
+            "description": "Intervalo mínimo entre alertas em segundos (10 a 3600; padrão 300)."
+          },
+          "interval_seconds": {
+            "type": "number",
+            "description": "Alias legado de cooldownSec aceito pelo runtime."
+          },
+          "cooldown_seconds": {
+            "type": "number",
+            "description": "Alias legado de cooldownSec aceito pelo runtime."
+          },
+          "cooldown": {
+            "type": "number",
+            "description": "Alias legado de cooldownSec aceito pelo runtime."
+          },
+          "notify": {
+            "type": "object",
+            "properties": {
+              "native": {
+                "type": "boolean"
+              },
+              "chat": {
+                "type": "boolean"
+              }
+            }
+          },
+          "label": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              },
+              "required": [
+                "target",
+                "tool"
+              ]
+            }
+          }
+        },
+        "required": [
+          "cameraId",
+          "triggers"
+        ]
+      }
+    },
+    {
+      "name": "warm_webcam",
+      "description": "Comando interno da UI: pré-aquece o watch de uma webcam antes de confirmar a adição.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "cameraId"
+        ]
+      }
+    },
+    {
+      "name": "get_ptz_presets",
+      "description": "Comando interno da UI: lista as posições PTZ salvas de uma câmera IP.",
+      "permission": "allow",
+      "uiOnly": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "cameraId": {
+            "type": "string"
+          },
+          "camera": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          },
+          "name": {
+            "type": "string",
+            "description": "Alias opcional de cameraId aceito pelo runtime."
+          }
+        }
+      }
     }
   ],
   "capabilities": {
@@ -684,15 +1384,58 @@
           "properties": {
             "cameraId": {
               "type": "string",
-              "description": "ID da câmera (ex: {{trigger.payload.cameraId}})"
+              "description": "ID ou nome da câmera. Pode usar {{trigger.payload.cameraId}} ou {{trigger.payload.cameraName}}."
             },
             "description": {
               "type": "string",
-              "description": "Descrição do alerta (ex: {{trigger.payload.description}})"
+              "description": "Descrição do alerta. Pode usar {{trigger.payload.description}}."
             },
             "imageDataUri": {
               "type": "string",
-              "description": "Foto capturada da cena (ex: {{trigger.payload.imageDataUri}})"
+              "description": "Imagem em base64 do alerta. Pode usar {{trigger.payload.imageDataUri}}."
+            },
+            "cameraName": {
+              "type": "string",
+              "description": "Nome da camera exibido no overlay"
+            },
+            "boxes": {
+              "type": "array",
+              "description": "Caixas de deteccao a desenhar",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "className": {
+                    "type": "string"
+                  },
+                  "confidence": {
+                    "type": "number"
+                  },
+                  "x1": {
+                    "type": "number"
+                  },
+                  "y1": {
+                    "type": "number"
+                  },
+                  "x2": {
+                    "type": "number"
+                  },
+                  "y2": {
+                    "type": "number"
+                  }
+                }
+              }
+            },
+            "includeBoxes": {
+              "type": "boolean",
+              "description": "Inclui as caixas de deteccao no overlay"
+            },
+            "showBoxes": {
+              "type": "boolean",
+              "description": "Exibe as caixas de deteccao no overlay"
+            },
+            "tts": {
+              "type": "string",
+              "description": "Texto para fala do alerta"
             }
           }
         }
@@ -703,33 +1446,34 @@
     "gradient": "from-emerald-500 to-green-600",
     "accent": "emerald"
   },
-  "storage": [
-    {
-      "description": "Prints (imagens JPEG) e regras de monitoramento, guardados localmente.",
-      "locations": [
-        "snapshots/*.jpg",
-        "monitors.json",
-        "config.json",
-        "cameras.json",
-        "extension.db (snapshots, alertas)"
-      ],
-      "collections": [
-        {
-          "name": "snapshots",
-          "indexes": [
-            "cameraId"
-          ],
-          "retentionDays": 30
-        },
-        {
-          "name": "alerts",
-          "indexes": [
-            "cameraId"
-          ],
-          "retentionDays": 90
-        }
-      ]
-    }
-  ],
+  "storage": {
+    "description": "Prints (imagens JPEG) e regras de monitoramento, guardados localmente. Retenção: snapshots padrão de 7 dias (configurável de 1 a 90 dias, máximo 200) e alertas de 90 dias (máximo 200).",
+    "locations": [
+      "snapshots/*.jpg",
+      "extension.db (snapshots, alertas)",
+      "momai.storage: config",
+      "momai.storage: monitors",
+      "momai.storage: camera_credentials",
+      "momai.storage: camera_credentials_key",
+      "momai.storage: ptz_endpoints",
+      "momai.storage: rtsp_cooldown"
+    ],
+    "collections": [
+      {
+        "name": "snapshots",
+        "indexes": [
+          "cameraId"
+        ],
+        "retentionDays": 7
+      },
+      {
+        "name": "alerts",
+        "indexes": [
+          "cameraId"
+        ],
+        "retentionDays": 90
+      }
+    ]
+  },
   "persistOnQuit": true
 }
