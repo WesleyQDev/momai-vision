@@ -35,7 +35,9 @@ function setupServer(
     ipCameras: [],
     ...initial
   }
-  const credentialStore = new Map(Object.entries(credentials))
+  const credentialStore = new Map(
+    Object.entries(credentials).map(([url, credential]) => [url, { ...credential }])
+  )
   const calls: Array<{ toolName: string; args: Record<string, unknown> }> = []
   const sdk = getSDK()
   vi.mocked(sdk.api.post).mockImplementation(async (path: string, body?: { toolName: string; args: Record<string, unknown> }) => {
@@ -47,10 +49,18 @@ function setupServer(
     switch (toolName) {
       case 'get_camera_credentials': {
         const url = String(args.url || '')
-        const credential = credentialStore.get(url)
+        const credential = url ? credentialStore.get(url) : undefined
         return {
           ok: true,
-          data: credential ? { ok: true, url, ...credential } : { ok: false }
+          data: credential
+            ? {
+                ok: true,
+                url,
+                username: credential.username,
+                hasPassword: Boolean(credential.password),
+                hasCredential: true
+              }
+            : { ok: false }
         }
       }
       case 'list_cameras':
@@ -83,11 +93,36 @@ function setupServer(
         if (args.selectedCameras !== undefined || args.ipCameras !== undefined) {
           if (args.selectedCameras !== undefined) state.selectedCameras = [...(args.selectedCameras as string[])]
           if (args.ipCameras !== undefined) {
-            state.ipCameras = [...(args.ipCameras as Array<{ id: string; name: string; url: string }>)]
+            const nextCams = args.ipCameras as Array<{
+              id: string
+              name: string
+              url: string
+              username?: string
+              password?: string
+            }>
+            state.ipCameras = nextCams.map(({ id, name, url }) => ({ id, name, url }))
             state.cameras = [
               ...state.cameras.filter((c) => c.source !== 'ip'),
               ...state.ipCameras.map((ip) => ({ id: ip.id, name: ip.name, source: 'ip' as const, online: true, monitors: 0 }))
             ]
+            // Mirror toolConfigure: non-empty password replaces the secret;
+            // empty password keeps the stored secret and only updates username.
+            for (const cam of nextCams) {
+              if (!cam?.url) continue
+              const existing = credentialStore.get(cam.url)
+              if (cam.password) {
+                credentialStore.set(cam.url, {
+                  username: cam.username || '',
+                  password: cam.password
+                })
+              } else if (existing && cam.username) {
+                existing.username = cam.username
+              }
+            }
+            const nextUrls = new Set(nextCams.map((cam) => cam.url))
+            for (const url of [...credentialStore.keys()]) {
+              if (!nextUrls.has(url)) credentialStore.delete(url)
+            }
           }
           return { ok: true, data: { ok: true } }
         }
@@ -99,7 +134,20 @@ function setupServer(
         return { ok: true, data: {} }
     }
   })
-  return { sdk, calls, state }
+  return { sdk, calls, state, credentialStore }
+}
+
+function expectNoPasswordStoredInLocalStorage(password: string): void {
+  expect(localStorage.getItem('momai-vision:camera-credentials-map')).toBeNull()
+  const defaultsRaw = localStorage.getItem('momai-vision:camera-defaults')
+  if (defaultsRaw) {
+    expect(JSON.parse(defaultsRaw)).not.toHaveProperty('password')
+  }
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)!
+    expect(key).not.toContain(password)
+    expect(localStorage.getItem(key) || '').not.toContain(password)
+  }
 }
 
 async function openCameraModal() {
@@ -612,7 +660,7 @@ describe('VisionPage — modo de conexão da câmera IP (TCP/UDP)', () => {
 })
 
 describe('VisionPage — lembrar credenciais e preferências da câmera IP', () => {
-  it('caixinha Lembrar salva e preenche credenciais ao reabrir mantendo URL e nome limpos', async () => {
+  it('caixinha Lembrar salva preferências sem senha e preenche só o usuário ao reabrir', async () => {
     setupServer({ cameras: [] }, { 'rtsp://192.168.0.4:554/onvif2': { username: 'admin', password: 'pass123' } })
     const first = render(<VisionPage />)
     await screen.findByText('MomAI Vision')
@@ -626,17 +674,16 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }))
     fireEvent.click(screen.getByText('Adicionar à seleção'))
 
-    // The password and clean URL are stored in camera-defaults
+    // Only non-secret preferences (and username) are stored in localStorage.
     expect(JSON.parse(localStorage.getItem('momai-vision:camera-defaults') || '{}')).toEqual({
       username: 'admin',
-      password: 'pass123',
       url: 'rtsp://192.168.0.4:554/onvif2',
       transport: 'tcp',
       previewWidth: 640,
       codec: 'h264',
       remember: true
     })
-    expect(localStorage.getItem('momai-vision:camera-defaults')).toContain('pass123')
+    expectNoPasswordStoredInLocalStorage('pass123')
 
     first.unmount()
     render(<VisionPage />)
@@ -647,13 +694,56 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     // Nome e URL iniciam limpos para adicionar uma nova câmera sem atrito
     expect((screen.getByPlaceholderText('Nome da câmera (ex.: Garagem, Entrada)') as HTMLInputElement).value).toBe('')
     expect((screen.getByPlaceholderText(/URL \(http/) as HTMLInputElement).value).toBe('')
-    // Mas credenciais e preferências foram restauradas (senha vem do cofre)
+    // Credenciais restauradas: usuário vem do backend e a senha continua vazia,
+    // com indicação visual de que já existe senha salva no cofre.
     await waitFor(() => {
       expect((screen.getByPlaceholderText('admin (opcional)') as HTMLInputElement).value).toBe('admin')
-      expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('pass123')
     })
+    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
     expect((screen.getByRole('radio', { name: 'TCP' }) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }) as HTMLInputElement).checked).toBe(true)
+    expectNoPasswordStoredInLocalStorage('pass123')
+  })
+
+  it('limpa credenciais legadas em texto puro do localStorage ao abrir o modal', async () => {
+    localStorage.setItem(
+      'momai-vision:camera-credentials-map',
+      JSON.stringify({
+        'rtsp://192.168.0.4:554/onvif2': { username: 'admin', password: 'pass123' }
+      })
+    )
+    localStorage.setItem(
+      'momai-vision:camera-defaults',
+      JSON.stringify({
+        username: 'admin',
+        password: 'legacy-secret',
+        url: 'rtsp://192.168.0.4:554/onvif2',
+        transport: 'tcp',
+        remember: true
+      })
+    )
+    setupServer({ cameras: [] }, { 'rtsp://192.168.0.4:554/onvif2': { username: 'admin', password: 'pass123' } })
+    render(<VisionPage />)
+    await screen.findByText('MomAI Vision')
+    await openCameraModal()
+
+    await waitFor(() => {
+      expect(localStorage.getItem('momai-vision:camera-credentials-map')).toBeNull()
+      const defaults = JSON.parse(localStorage.getItem('momai-vision:camera-defaults') || '{}')
+      expect(defaults).not.toHaveProperty('password')
+      expect(defaults.username).toBe('admin')
+      expect(defaults.remember).toBe(true)
+    })
+    expectNoPasswordStoredInLocalStorage('pass123')
+    expectNoPasswordStoredInLocalStorage('legacy-secret')
+
+    fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    await waitFor(() => {
+      expect((screen.getByPlaceholderText('admin (opcional)') as HTMLInputElement).value).toBe('admin')
+    })
+    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
   })
 
   it('desmarcar a caixinha apaga as preferências salvas', async () => {
@@ -664,6 +754,12 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
 
+    await waitFor(() => {
+      const raw = localStorage.getItem('momai-vision:camera-defaults')
+      expect(raw).toBeTruthy()
+      expect(JSON.parse(raw || '{}')).not.toHaveProperty('password')
+    })
+    expectNoPasswordStoredInLocalStorage('secret')
     expect((screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }))
     expect(localStorage.getItem('momai-vision:camera-defaults')).toBeNull()
@@ -677,7 +773,7 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
       previewWidth: 640,
       remember: true
     }))
-    const { calls } = setupServer(
+    const { calls, credentialStore } = setupServer(
       { cameras: [] },
       { 'rtsp://192.168.0.10:554/live': { username: 'admin', password: 'mypassword' } }
     )
@@ -686,10 +782,12 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
 
-    // Credenciais vindas do cofre (não ficam no localStorage)
+    // Credenciais vindas do cofre (não ficam no localStorage nem preenchem a senha)
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('mypassword')
+      expect((screen.getByPlaceholderText('admin (opcional)') as HTMLInputElement).value).toBe('admin')
     })
+    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
 
     // Preenche apenas a URL da nova câmera
     fireEvent.change(screen.getByPlaceholderText(/URL \(http/), { target: { value: 'rtsp://192.168.0.10:554/live' } })
@@ -704,63 +802,90 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
           name: 'Câmera IP',
           url: 'rtsp://192.168.0.10:554/live',
           username: 'admin',
-          password: 'mypassword',
           transport: 'tcp',
           previewWidth: 640
         }
       ])
     })
+    // Empty password in configure preserves the stored secret in the vault.
+    expect(credentialStore.get('rtsp://192.168.0.10:554/live')?.password).toBe('mypassword')
+    expectNoPasswordStoredInLocalStorage('mypassword')
   })
 
-  it('cada vez que seleciona uma câmera IP exibe a senha correspondente sem vazar para a outra', async () => {
-    setupServer({
-      cameras: [],
-      discoveredCameras: [
-        { id: 'cam-a', name: 'Câmera A', ip: '192.168.0.10', suggestedUrl: 'rtsp://192.168.0.10:554/onvif1' },
-        { id: 'cam-b', name: 'Câmera B', ip: '192.168.0.20', suggestedUrl: 'rtsp://192.168.0.20:554/onvif1' }
-      ]
-    })
+  it('cada vez que seleciona uma câmera IP mostra o usuário e indica senha salva sem preencher a senha', async () => {
+    const { calls, credentialStore } = setupServer(
+      {
+        cameras: [],
+        discoveredCameras: [
+          { id: 'cam-a', name: 'Câmera A', ip: '192.168.0.10', suggestedUrl: 'rtsp://192.168.0.10:554/onvif1' },
+          { id: 'cam-b', name: 'Câmera B', ip: '192.168.0.20', suggestedUrl: 'rtsp://192.168.0.20:554/onvif1' }
+        ]
+      },
+      {
+        'rtsp://192.168.0.10:554/onvif1': { username: 'adminA', password: 'senhaA' },
+        'rtsp://192.168.0.20:554/onvif1': { username: 'adminB', password: 'senhaB' }
+      }
+    )
     render(<VisionPage />)
     await screen.findByText('MomAI Vision')
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
-
-    // Seleciona Câmera A
-    fireEvent.click(await screen.findByText('Selecione uma câmera detectada...'))
-    fireEvent.click(await screen.findByText('Câmera A (192.168.0.10)'))
-
-    // Digita senha da Câmera A e marca lembrar
-    fireEvent.change(screen.getByPlaceholderText('Senha da câmera (se houver)'), { target: { value: 'senhaA' } })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }))
-    fireEvent.click(screen.getByText('Adicionar à seleção'))
 
-    // Após adicionar Câmera A, o campo de senha fica limpo
-    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
-
-    // Agora seleciona Câmera B (que ainda não tem senha memorizada)
-    fireEvent.click(await screen.findByText('Selecione uma câmera detectada...'))
-    fireEvent.click(await screen.findByText('Câmera B (192.168.0.20)'))
-
-    // Câmera B NÃO deve herdar a senha da Câmera A
-    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
-
-    // Digita senha da Câmera B e adiciona
-    fireEvent.change(screen.getByPlaceholderText('Senha da câmera (se houver)'), { target: { value: 'senhaB' } })
-    fireEvent.click(screen.getByText('Adicionar à seleção'))
-
-    // Seleciona Câmera A novamente — deve carregar senhaA correspondente a ela
+    // Seleciona Câmera A: usuário vem do cofre, senha fica vazia e há aviso.
     fireEvent.click(await screen.findByText('Selecione uma câmera detectada...'))
     fireEvent.click(await screen.findByText('Câmera A (192.168.0.10)'))
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('senhaA')
+      expect((screen.getByPlaceholderText('admin (opcional)') as HTMLInputElement).value).toBe('adminA')
     })
+    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
+    expectNoPasswordStoredInLocalStorage('senhaA')
+    fireEvent.click(screen.getByText('Adicionar à seleção'))
 
-    // Seleciona Câmera B novamente — deve carregar senhaB correspondente a ela
-    fireEvent.click(screen.getByText('Câmera A (192.168.0.10)'))
+    // Seleciona Câmera B: não herda usuário nem senha da Câmera A.
+    fireEvent.click(await screen.findByText('Selecione uma câmera detectada...'))
     fireEvent.click(await screen.findByText('Câmera B (192.168.0.20)'))
     await waitFor(() => {
-      expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('senhaB')
+      expect((screen.getByPlaceholderText('admin (opcional)') as HTMLInputElement).value).toBe('adminB')
     })
+    expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
+    expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
+
+    // Nova senha digitada para B segue apenas no draft em memória até o configure.
+    fireEvent.change(screen.getByPlaceholderText('Senha da câmera (se houver)'), { target: { value: 'senhaBNova' } })
+    expect(screen.queryByText('(pré-preenchido)')).toBeNull()
+    expectNoPasswordStoredInLocalStorage('senhaBNova')
+    fireEvent.click(screen.getByText('Adicionar à seleção'))
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar 2 câmeras' }))
+
+    await waitFor(() => {
+      const write = calls.find((c) => c.toolName === 'configure' && c.args.selectedCameras !== undefined)
+      expect(write).toBeTruthy()
+      expect(write!.args.ipCameras).toEqual([
+        {
+          id: 'ip:rtsp://192.168.0.10:554/onvif1',
+          name: 'Câmera A',
+          url: 'rtsp://192.168.0.10:554/onvif1',
+          username: 'adminA',
+          transport: 'udp',
+          previewWidth: 640
+        },
+        {
+          id: 'ip:rtsp://192.168.0.20:554/onvif1',
+          name: 'Câmera B',
+          url: 'rtsp://192.168.0.20:554/onvif1',
+          username: 'adminB',
+          password: 'senhaBNova',
+          transport: 'udp',
+          previewWidth: 640
+        }
+      ])
+    })
+    expect(credentialStore.get('rtsp://192.168.0.10:554/onvif1')?.password).toBe('senhaA')
+    expect(credentialStore.get('rtsp://192.168.0.20:554/onvif1')?.password).toBe('senhaBNova')
+    expectNoPasswordStoredInLocalStorage('senhaA')
+    expectNoPasswordStoredInLocalStorage('senhaBNova')
   })
 })
 

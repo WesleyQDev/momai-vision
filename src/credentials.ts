@@ -1,20 +1,3 @@
-/**
- * Camera credential storage.
- *
- * Passwords never travel inside camera URLs or ids. They are encrypted with
- * the OS vault (Electron safeStorage via the host's secure-storage bridge)
- * whenever it is available; otherwise AES-256-GCM with a random
- * per-installation key kept in extension storage (the same at-rest model the
- * notes feature uses). The only camera identity persisted is the clean URL.
- *
- * Storage shape (extension storage key `camera_credentials`):
- *   { "<clean-url>": { username, payload, vault } }
- *
- * `payload` is a base64 vault blob (vault=true) or an AES-GCM payload
- * (vault=false). Usernames are not secret and stay readable so the UI can
- * prefill them without a decrypt round-trip.
- */
-
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto'
 import { credentialKey, parseCameraAuth } from './vision/rtsp-auth'
 
@@ -51,19 +34,50 @@ const KEY_LENGTH = 32
 
 export { credentialKey } from './vision/rtsp-auth'
 
+// The fallback marker is stable for an installation; derive its key once per
+// process instead of paying scryptSync on every encrypt/decrypt.
+let cachedFallbackMarker: string | null = null
+let cachedFallbackKey: Buffer | null = null
+
+let warnedFallback = false
+let warnedDecryptFailure = false
+
+function deriveFallbackKey(marker: string): Buffer {
+  if (cachedFallbackMarker === marker && cachedFallbackKey) return cachedFallbackKey
+  const key = scryptSync(Buffer.from(marker, 'base64'), SALT, KEY_LENGTH)
+  cachedFallbackMarker = marker
+  cachedFallbackKey = key
+  return key
+}
+
+function warnFallbackOnce(reason: 'absent' | 'failed'): void {
+  if (warnedFallback) return
+  warnedFallback = true
+  console.warn(
+    `[momai-vision] camera credential OS vault unavailable (${reason}); using AES-256-GCM fallback with the extension-stored key`
+  )
+}
+
+function warnDecryptFailureOnce(vault: boolean): void {
+  if (warnedDecryptFailure) return
+  warnedDecryptFailure = true
+  console.warn(
+    `[momai-vision] camera credential decryption failed (${vault ? 'os-vault' : 'aes-fallback'}); stored secret could not be recovered`
+  )
+}
 
 async function loadFallbackKey(storage: CredentialStorageBridge): Promise<Buffer> {
   try {
     const stored = await storage.get(FALLBACK_KEY)
     if (typeof stored === 'string' && stored.trim()) {
-      return scryptSync(Buffer.from(stored, 'base64'), SALT, KEY_LENGTH)
+      return deriveFallbackKey(stored.trim())
     }
   } catch {}
   const marker = randomBytes(KEY_LENGTH)
   try {
     await storage.set(FALLBACK_KEY, marker.toString('base64'))
   } catch {}
-  return scryptSync(marker, SALT, KEY_LENGTH)
+  return deriveFallbackKey(marker.toString('base64'))
 }
 
 /** Encrypts a password with the OS vault when possible, AES-GCM otherwise. */
@@ -76,7 +90,12 @@ export async function encryptCredential(
     try {
       const encrypted = await secure.encrypt(plain)
       if (encrypted) return { payload: encrypted, vault: true }
-    } catch {}
+      warnFallbackOnce('failed')
+    } catch {
+      warnFallbackOnce('failed')
+    }
+  } else {
+    warnFallbackOnce('absent')
   }
   const key = await loadFallbackKey(storage)
   const iv = randomBytes(IV_LENGTH)
@@ -97,16 +116,25 @@ export async function decryptCredential(
 ): Promise<string | null> {
   if (!entry?.payload) return null
   if (entry.vault) {
-    if (!secure) return null
+    if (!secure) {
+      warnDecryptFailureOnce(true)
+      return null
+    }
     try {
-      return await secure.decrypt(entry.payload)
+      const plain = await secure.decrypt(entry.payload)
+      if (plain === null) warnDecryptFailureOnce(true)
+      return plain
     } catch {
+      warnDecryptFailureOnce(true)
       return null
     }
   }
   try {
     const raw = Buffer.from(entry.payload, 'base64')
-    if (raw.length < IV_LENGTH + TAG_LENGTH) return null
+    if (raw.length < IV_LENGTH + TAG_LENGTH) {
+      warnDecryptFailureOnce(false)
+      return null
+    }
     const key = await loadFallbackKey(storage)
     const iv = raw.subarray(0, IV_LENGTH)
     const tag = raw.subarray(IV_LENGTH, IV_LENGTH + TAG_LENGTH)
@@ -115,6 +143,7 @@ export async function decryptCredential(
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8')
   } catch {
+    warnDecryptFailureOnce(false)
     return null
   }
 }

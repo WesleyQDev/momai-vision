@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { getSDK } from 'momai:sdk'
 import { useI18n } from '../hooks/useI18n'
@@ -228,8 +228,12 @@ export default function EditCameraModal({
   const [url, setUrl] = useState('')
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
+  const [hasStoredPassword, setHasStoredPassword] = useState(false)
+  // Keep a legacy inline URL password out of the DOM while still preserving it
+  // when the user saves with the password field left empty.
+  const legacyPasswordRef = useRef('')
   // Baseline for "did the user change credentials?" so the Save button does
-  // not light up just because the stored password was prefilled.
+  // not light up just because stored credentials were loaded.
   const [initialCreds, setInitialCreds] = useState<{ username: string; password: string }>({
     username: '',
     password: ''
@@ -268,35 +272,43 @@ export default function EditCameraModal({
 
   useEffect(() => {
     if (!target) return
+    let cancelled = false
     setName(target.name || '')
     if (target.source === 'ip' && target.url) {
       const parsed = parseCameraAuth(target.url)
       const initialUsername = parsed.username || 'admin'
+      legacyPasswordRef.current = parsed.password || ''
       setUrl(parsed.cleanUrl)
       setUsername(initialUsername)
-      setPassword(parsed.password)
-      setInitialCreds({ username: initialUsername, password: parsed.password })
-      if (!parsed.password) {
-        void sdk.api
-          .post<{ ok?: boolean; username?: string; password?: string }>('/extensions/momai-vision/command', {
-            toolName: 'get_camera_credentials',
-            args: { url: parsed.cleanUrl }
-          })
-          .then((res) => {
-            const entry = res?.data
-            if (!entry?.ok) return
-            const nextUsername = entry.username || initialUsername
-            const nextPassword = entry.password || ''
-            setUsername(nextUsername)
-            setPassword(nextPassword)
-            setInitialCreds({ username: nextUsername, password: nextPassword })
-          })
-          .catch(() => {})
-      }
+      setPassword('')
+      setHasStoredPassword(false)
+      setInitialCreds({ username: initialUsername, password: '' })
+      void sdk.api
+        .post<{
+          ok?: boolean
+          username?: string
+          hasPassword?: boolean
+          hasCredential?: boolean
+        }>('/extensions/momai-vision/command', {
+          toolName: 'get_camera_credentials',
+          args: { url: parsed.cleanUrl }
+        })
+        .then((res) => {
+          if (cancelled) return
+          const entry = res?.data
+          if (!entry?.ok) return
+          const nextUsername = entry.username || initialUsername
+          setUsername(nextUsername)
+          setHasStoredPassword(Boolean(entry.hasPassword ?? entry.hasCredential))
+          setInitialCreds({ username: nextUsername, password: '' })
+        })
+        .catch(() => {})
     } else {
+      legacyPasswordRef.current = ''
       setUrl(target.url || '')
       setUsername('')
       setPassword('')
+      setHasStoredPassword(false)
       setInitialCreds({ username: '', password: '' })
     }
     setShowPassword(false)
@@ -310,6 +322,9 @@ export default function EditCameraModal({
     setSelectedDiscoveredUrl('')
     if (target.source === 'ip') {
       void fetchDiscovered()
+    }
+    return () => {
+      cancelled = true
     }
   }, [target])
 
@@ -350,10 +365,13 @@ export default function EditCameraModal({
     setSubmitting(true)
     setModalError(null)
     try {
+      const passwordToSend = password || legacyPasswordRef.current
       await onSave(target.id, {
         name: trimmedName,
         url: finalUrl,
-        ...(password ? { username, password } : {}),
+        ...(isIp
+          ? { username, ...(passwordToSend ? { password: passwordToSend } : {}) }
+          : {}),
         transport: isIp ? transport : 'tcp',
         previewWidth,
         codec,
@@ -599,9 +617,16 @@ export default function EditCameraModal({
                   </div>
 
                   <div>
-                    <label htmlFor="vision-edit-password" className="block text-[11px] font-medium text-text-muted mb-1">
-                      {t('cameras.addModal.passwordLabel')}
-                    </label>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label htmlFor="vision-edit-password" className="block text-[11px] font-medium text-text-muted">
+                        {t('cameras.addModal.passwordLabel')}
+                      </label>
+                      {hasStoredPassword && !password ? (
+                        <span className="text-[10px] font-normal text-text-muted">
+                          {t('monitoring.prefilled').trim()}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="relative">
                       <input
                         id="vision-edit-password"

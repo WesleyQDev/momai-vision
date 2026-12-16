@@ -5253,15 +5253,22 @@ async function toolFramePump(args: { jpegBase64?: string; cameraId?: string }): 
   return { ok: true, detections: first || [] }
 }
 
-/** UI-only helper: returns the decrypted credential for prefilling the edit modal. */
+/** UI-only helper: exposes only the non-secret credential metadata for prefilling the modals. */
 async function toolGetCameraCredentials(args: { url?: string }): Promise<unknown> {
   if (!bridge) return { ok: false, error: 'not ready' }
+  const rawUrl = typeof args?.url === 'string' ? args.url.trim() : ''
+  if (!rawUrl) return { ok: false, error: 'url is required' }
   const map = await credentialStore()
-  const key = args.url ? credentialKey(args.url) : Object.keys(map)[0]
+  const key = credentialKey(rawUrl)
   if (!key || !hasCredential(map, key)) return { ok: false, error: 'no credentials stored' }
-  const credential = await getCredential(bridge.storage, bridge.secureStorage, map, key)
-  if (!credential) return { ok: false, error: 'credentials unavailable' }
-  return { ok: true, url: credentialKey(key), username: credential.username, password: credential.password }
+  const entry = map[key]
+  return {
+    ok: true,
+    url: key,
+    username: entry.username || '',
+    hasPassword: Boolean(entry.payload),
+    hasCredential: true
+  }
 }
 
 // POST /extensions/momai-vision/configure — settings from the dashboard page.
