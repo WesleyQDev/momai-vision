@@ -124,16 +124,20 @@ describe('rtsp connection policy', () => {
   it('caps fps in monitor and standby profiles while keeping full cadence in live', () => {
     const liveArgs = buildRtspFfmpegArgs('rtsp://admin:pass@192.168.0.4:554/onvif1', 'udp', 1280, 'h265', 'live')
     expect(liveArgs[liveArgs.indexOf('-vf') + 1]).toBe("scale=w='min(1280,iw)':h=-2")
+    expect(liveArgs).not.toContain('-skip_frame')
 
     const monitorArgs = buildRtspFfmpegArgs('rtsp://admin:pass@192.168.0.4:554/onvif1', 'udp', 1280, 'h265', 'monitor')
     expect(monitorArgs[monitorArgs.indexOf('-vf') + 1]).toBe(
       `fps=${RTSP_MONITOR_FPS},scale=w='min(1280,iw)':h=-2`
     )
+    expect(monitorArgs).not.toContain('-skip_frame')
 
     const standbyArgs = buildRtspFfmpegArgs('rtsp://admin:pass@192.168.0.4:554/onvif1', 'udp', 1280, 'h265', 'standby')
     expect(standbyArgs[standbyArgs.indexOf('-vf') + 1]).toBe(
       `fps=${RTSP_STANDBY_FPS},scale=w='min(1280,iw)':h=-2`
     )
+    expect(standbyArgs[standbyArgs.indexOf('-skip_frame') + 1]).toBe('nokey')
+    expect(standbyArgs.indexOf('-skip_frame')).toBeLessThan(standbyArgs.indexOf('-i'))
   })
 
   it('resolves stream profile from economyMode, subscribers and active monitor state', () => {

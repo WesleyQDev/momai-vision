@@ -1416,6 +1416,9 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
       }),
       lastLiveAt: 0
     }
+    if (entry.profile === 'live') {
+      entry.lastLiveAt = Date.now()
+    }
     mjpegStreams.set(camera.id, entry)
 
     const connectState = connectStateFor(camera.id)
@@ -1451,6 +1454,9 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
     entry.switchProfile = (nextProfile: RtspStreamProfile) => {
       if (entry.controller.signal.aborted) return
       entry.profile = nextProfile
+      if (nextProfile === 'live') {
+        entry.lastLiveAt = Date.now()
+      }
       const seq = ++switchSeq
       const activeSession = rtspSessions.get(camera.id)
       const waitExit = activeSession ? stopRtsp(camera.id) : waitForRtspExit(camera.id)

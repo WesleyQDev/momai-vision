@@ -27,9 +27,14 @@ export const RTSP_PREFERRED_TRANSPORT_DEFAULT: RtspTransport = 'tcp'
  */
 export const RTSP_CONNECT_TIMEOUT_US = '8000000'
 
-/** Stream probe caps — minimal so FFmpeg emits the very first IDR frame immediately. */
-export const RTSP_PROBESIZE = '32k'
-export const RTSP_ANALYZE_DURATION_US = '100000'
+/**
+ * Stream probe caps: large enough for H.265 VPS/SPS/PPS headers on slower
+ * single-session cameras (e.g. Yoosee over UDP) without triggering premature
+ * "Invalid data found when processing input", while FFmpeg still returns
+ * immediately once stream parameters are detected.
+ */
+export const RTSP_PROBESIZE = '256k'
+export const RTSP_ANALYZE_DURATION_US = '1000000'
 
 /** Delay before restarting a dropped mid-stream session (same transport). */
 export const RTSP_RESTART_DELAY_MS = 800
@@ -268,6 +273,12 @@ export function buildRtspFfmpegArgs(
     args.push('-reorder_queue_size', '256')
   } else if (codec === 'h265') {
     args.push('-reorder_queue_size', '0')
+  }
+
+  // Standby only keeps the preview cache warm with no viewer and no active
+  // monitor: decoding keyframes only cuts H.265/H.264 decode work by ~5x.
+  if (profile === 'standby') {
+    args.push('-skip_frame', 'nokey')
   }
 
   const scaleFilter = `scale=w='min(${previewWidth},iw)':h=-2`
