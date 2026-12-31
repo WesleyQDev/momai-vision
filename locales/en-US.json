@@ -112,6 +112,7 @@
       "selectDiscoveredCamera": "Select a detected camera...",
       "refreshDiscovery": "Scan network again",
       "manualUrl": "Or enter URL manually",
+      "advancedSection": "Advanced settings",
       "nameLabel": "Name",
       "nameOptional": "— optional",
       "namePlaceholder": "Camera name (e.g.: Garage, Entrance)",

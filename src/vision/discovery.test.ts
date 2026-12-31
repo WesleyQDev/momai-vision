@@ -4,6 +4,7 @@ import {
   extractUrlHost,
   lookupArpMac,
   mapWithConcurrency,
+  parseArpOutput,
   parseWsDiscoveryResponse,
   replaceUrlHost
 } from './discovery'
@@ -57,6 +58,8 @@ describe('ONVIF Discovery & IP Helpers', () => {
     expect(parsed?.ip).toBe('192.168.0.48')
     expect(parsed?.urn).toBe('urn:uuid:a1b2c3d4-e5f6-7a8b-9c0d-1e2f3a4b5c6d')
     expect(parsed?.name).toBe('Portao Principal')
+    expect(parsed?.hardware).toBe('CamModelX')
+    expect(parsed?.protocol).toBe('onvif')
     expect(parsed?.suggestedUrl).toBe('rtsp://192.168.0.48:554/onvif1')
   })
 
@@ -143,5 +146,22 @@ describe('ONVIF Discovery & IP Helpers', () => {
     })
     expect(maxActive).toBeLessThanOrEqual(2)
     expect(results).toEqual([2, 4, 6, 8, 10, 12])
+  })
+
+  it('extrai IP e MAC juntos da saída de arp -a sem duplicar nem incluir broadcast/loopback', () => {
+    const sample = `
+Interface: 192.168.0.10 --- 0xc
+  Endereço IP           Endereço físico       Tipo
+  192.168.0.1           aa-bb-cc-dd-ee-01     dinâmico
+  192.168.0.48          11-22-33-44-55-66     dinâmico
+  192.168.0.48          11-22-33-44-55-66     dinâmico
+  192.168.0.255         ff-ff-ff-ff-ff-ff     estático
+  127.0.0.1             00-00-00-00-00-00     estático
+  224.0.0.22            01-00-5e-00-00-16     estático
+`
+    expect(parseArpOutput(sample)).toEqual([
+      { ip: '192.168.0.1', mac: 'aa:bb:cc:dd:ee:01' },
+      { ip: '192.168.0.48', mac: '11:22:33:44:55:66' }
+    ])
   })
 })

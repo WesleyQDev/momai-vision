@@ -129,11 +129,22 @@ describe('AddCameraModal — Clean full-canvas desktop layout', () => {
     // Flat workbench on IP tab — never wrap inside card-in-card `.mv-panel` containers
     expect(container.querySelector('.mv-panel')).toBeNull()
 
+    // Network discovery dropdown stays rendered with zero spinning animations
+    expect(container.querySelector('.animate-spin')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Limpar Cache e Conexões/i })).toBeNull()
+
     const urlInput = screen.getByLabelText(/Endereço \/ URL da câmera/i) as HTMLInputElement
     expect(urlInput.className).toContain('mv-input')
     expect(urlInput.className).not.toContain('mv-input-mono')
     fireEvent.change(urlInput, { target: { value: 'rtsp://10.0.0.10:554/stream' } })
     expect(urlInput.className).toContain('mv-input-mono')
+
+    // Advanced settings are collapsed by default inside a disclosure button
+    const advancedBtn = screen.getByRole('button', { name: /Ajustes avançados/i })
+    expect(advancedBtn.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('radiogroup', { name: /Modo de conexão/i })).toBeNull()
+    fireEvent.click(advancedBtn)
+    expect(advancedBtn.getAttribute('aria-expanded')).toBe('true')
 
     const group = screen.getByRole('radiogroup', { name: /Modo de conexão/i })
     const radios = within(group).getAllByRole('radio') as HTMLInputElement[]
@@ -171,5 +182,90 @@ describe('AddCameraModal — Clean full-canvas desktop layout', () => {
 
     const html = container.innerHTML
     expect(html).not.toMatch(/bg-emerald-|text-emerald-|border-emerald-|bg-black|text-red-|text-amber-/)
+  })
+
+  it('starts network discovery immediately on modal open and keeps the dropdown unlocked while scanning', async () => {
+    const sendCommand = vi.fn().mockImplementation(
+      (toolName: string) =>
+        toolName === 'discover_cameras'
+          ? new Promise(() => {})
+          : Promise.resolve({ ok: true })
+    )
+
+    render(
+      <AddCameraModal
+        isOpen={true}
+        isActive={true}
+        onClose={vi.fn()}
+        allCameras={CAMERAS}
+        selectedCameraIds={[]}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+        sendCommand={sendCommand}
+      />
+    )
+
+    // Discovery starts right away even while on the Webcam tab
+    expect(sendCommand).toHaveBeenCalledWith('discover_cameras', { timeoutMs: 2500 })
+
+    fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    expect(screen.getByLabelText('Buscando câmeras na rede...')).toBeTruthy()
+
+    const dropdownBtn = screen.getByRole('button', { name: 'Selecione uma câmera detectada...' }) as HTMLButtonElement
+    expect(dropdownBtn.disabled).toBe(false)
+    fireEvent.click(dropdownBtn)
+    expect(await screen.findByText('Buscando câmeras na rede...')).toBeTruthy()
+  })
+
+  it('deduplicates IP in discovered camera labels and surfaces alias, hardware, and RTSP/ONVIF badges', async () => {
+    localStorage.setItem(
+      'momai-vision:camera-names',
+      JSON.stringify({ 'ip:rtsp://192.168.0.4:554/onvif1': 'Portão' })
+    )
+    const sendCommand = vi.fn().mockImplementation((toolName: string) => {
+      if (toolName === 'discover_cameras') {
+        return Promise.resolve({
+          ok: true,
+          cameras: [
+            {
+              id: 'onvif:192.168.0.4',
+              name: 'IPC_34335975',
+              hardware: 'CamModelX',
+              protocol: 'onvif',
+              ip: '192.168.0.4',
+              suggestedUrl: 'rtsp://192.168.0.4:554/onvif1'
+            },
+            {
+              id: 'ip:192.168.0.5',
+              name: 'Câmera de Rede (192.168.0.5)',
+              protocol: 'rtsp',
+              mac: 'aa:bb:cc:dd:ee:f5',
+              ip: '192.168.0.5',
+              suggestedUrl: 'rtsp://192.168.0.5:554/onvif1'
+            }
+          ]
+        })
+      }
+      return Promise.resolve({ ok: true })
+    })
+
+    render(
+      <AddCameraModal
+        isOpen={true}
+        isActive={true}
+        initialTab="ip"
+        onClose={vi.fn()}
+        allCameras={CAMERAS}
+        selectedCameraIds={[]}
+        onConfirm={vi.fn().mockResolvedValue(undefined)}
+        sendCommand={sendCommand}
+      />
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Selecione uma câmera detectada...' }))
+    expect(await screen.findByText('Portão · CamModelX (192.168.0.4)')).toBeTruthy()
+    expect(screen.getByText('Câmera de Rede · EE:F5 (192.168.0.5)')).toBeTruthy()
+    expect(screen.queryByText(/\(192\.168\.0\.5\) \(192\.168\.0\.5\)/)).toBeNull()
+    expect(screen.getByText('ONVIF')).toBeTruthy()
+    expect(screen.getByText('RTSP')).toBeTruthy()
   })
 })

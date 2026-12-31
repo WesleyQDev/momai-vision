@@ -118,15 +118,15 @@ describe('manifest contract: tools and permissions', () => {
   it('declares valid permissions for every tool with sensitive tools asking', () => {
     const askTools = new Set([
       'control_ptz',
-      'capture_snapshot',
       'update_monitoring',
-      'pause_monitoring',
-      'resume_monitoring',
       'stop_monitoring'
     ])
     const allowReadTools = new Set([
       'list_cameras',
+      'capture_snapshot',
       'show_snapshot',
+      'pause_monitoring',
+      'resume_monitoring',
       'list_snapshots',
       'show_overlay',
       'get_status'

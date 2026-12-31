@@ -36,6 +36,12 @@ export function createParserWorker(opts: {
   onKbs?: (kbs: number) => void
 }): ParserWorker | null {
   if (typeof Worker === 'undefined') return null
+  // Sandboxed extension frames proxy HTTP through the host bridge, so a
+  // dedicated worker would bypass the bridge and never receive frames. Use
+  // the inline fetch reader (same parser, same decoder) instead.
+  if (typeof globalThis !== 'undefined' && (globalThis as any).__MOMAI_FRAME_HOST__) {
+    return null
+  }
   let worker: Worker
   try {
     // Em prod o worker está em dist/mjpeg-worker.js; em dev (symlink) o

@@ -123,7 +123,8 @@
     "process",
     "shell",
     "filesystem:read",
-    "filesystem:write"
+    "filesystem:write",
+    "clipboard"
   ],
   "ui": {
     "page": "dist/page.js",
@@ -511,7 +512,7 @@
     {
       "name": "capture_snapshot",
       "description": "Tira uma foto de uma CÂMERA (webcam ou IP), nunca da tela do computador, e salva na galeria. Não exibe nada no chat. Só chame show_snapshot depois se o usuário pedir para ver a foto. Quando o usuário nomear uma câmera, SEMPRE passe o cameraId exato retornado por list_cameras (ou o nome dela, ex.: 'caza'). Se o usuário não especificar, pode omitir o argumento para usar a câmera padrão.",
-      "permission": "ask",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {
@@ -702,7 +703,7 @@
     {
       "name": "pause_monitoring",
       "description": "Pausa um monitoramento sem excluir (monitorId ou all:true). O monitoramento para de executar e o card some, mas os dados e configurações permanecem salvos e podem ser retomados depois (resume_monitoring) ou excluídos (stop_monitoring).",
-      "permission": "ask",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {
@@ -720,7 +721,7 @@
     {
       "name": "resume_monitoring",
       "description": "Retoma um monitoramento pausado (monitorId ou all:true), reativando a execução e as notificações.",
-      "permission": "ask",
+      "permission": "allow",
       "parameters": {
         "type": "object",
         "properties": {

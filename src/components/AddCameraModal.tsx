@@ -109,7 +109,7 @@ const MODAL_CSS = `
   container-type: inline-size;
 }
 .mv-canvas-inner {
-  width: min(780px, 100%);
+  width: min(800px, 100%);
   margin: 0 auto;
   padding-left: 1.5rem;
   padding-right: 1.5rem;
@@ -119,51 +119,51 @@ const MODAL_CSS = `
 }
 .mv-addcam-tab {
   position: relative;
-  padding: 0.625rem 0;
+  padding: 0.45rem 0.85rem;
+  border-radius: 12px;
+}
+.mv-addcam-tab[aria-selected='true'] {
+  background-color: rgb(var(--text-primary) / 0.088);
+}
+.mv-addcam-tab[aria-selected='false']:hover {
+  background-color: rgb(var(--text-primary) / 0.045);
 }
 .mv-addcam-tab-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 9999px;
-  background-color: rgb(var(--accent));
+  display: none;
 }
 .mv-tab-count {
   font-size: 11px;
   line-height: 1;
-  padding: 3px 6px;
+  padding: 2px 6px;
   border-radius: 9999px;
-  background-color: rgb(var(--bg-input));
+  background-color: rgb(var(--text-primary) / 0.08);
   color: rgb(var(--text-muted));
   font-variant-numeric: tabular-nums;
 }
 .mv-input {
   width: 100%;
-  height: 34px;
-  background-color: rgb(var(--bg-card));
-  border: 1px solid rgb(var(--border) / 0.78);
-  border-radius: 8px;
+  height: 35px;
+  background-color: rgb(var(--text-primary) / 0.055);
+  border: none;
+  border-radius: 9px;
   padding: 0 0.75rem;
-  font-size: 12.5px;
+  font-size: 12px;
   color: rgb(var(--text-primary));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
-  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  transition: box-shadow 150ms ease, background-color 150ms ease;
 }
 .mv-input::placeholder {
-  color: rgb(var(--text-muted) / 0.68);
+  color: rgb(var(--text-muted) / 0.62);
 }
 .mv-input:hover:not(:disabled) {
-  border-color: rgb(var(--text-muted) / 0.45);
+  background-color: rgb(var(--text-primary) / 0.085);
 }
 .mv-input:focus {
   outline: none;
-  border-color: rgb(var(--accent) / 0.75);
-  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.12);
+  background-color: rgb(var(--text-primary) / 0.09);
+  box-shadow: 0 0 0 2px rgb(var(--accent) / 0.45);
 }
 .mv-input:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 .mv-input-mono {
@@ -184,7 +184,7 @@ const MODAL_CSS = `
 }
 .mv-select-chevron {
   position: absolute;
-  right: 0.625rem;
+  right: 0.7rem;
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
@@ -205,10 +205,10 @@ const MODAL_CSS = `
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 3px;
-  height: 34px;
+  height: 35px;
   padding: 3px;
   border-radius: 9px;
-  background-color: rgb(var(--bg-input));
+  background-color: rgb(var(--text-primary) / 0.055);
   border: 0;
 }
 .mv-seg-item {
@@ -216,16 +216,16 @@ const MODAL_CSS = `
   align-items: center;
   justify-content: space-between;
   gap: 0.25rem;
-  border-radius: 6px;
-  padding: 0 0.35rem 0 0.6rem;
+  border-radius: 7px;
+  padding: 0 0.35rem 0 0.65rem;
   color: rgb(var(--text-muted));
-  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, color 150ms ease;
   min-width: 0;
 }
 .mv-seg-item-active {
-  background-color: rgb(var(--bg-card));
+  background-color: rgb(var(--bg-main));
   color: rgb(var(--text-primary));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16);
 }
 .mv-seg-item:has(input:focus-visible) {
   box-shadow: 0 0 0 2px rgb(var(--accent) / 0.4);
@@ -251,7 +251,7 @@ const MODAL_CSS = `
   border-radius: 9999px;
   border: 0;
   background-color: transparent;
-  color: rgb(var(--text-muted) / 0.75);
+  color: rgb(var(--text-muted) / 0.72);
   font-size: 10.5px;
   font-weight: 600;
   line-height: 1;
@@ -263,11 +263,11 @@ const MODAL_CSS = `
   transition: background-color 150ms ease, color 150ms ease;
 }
 .mv-help-btn:hover {
-  background-color: rgb(var(--bg-input));
+  background-color: rgb(var(--text-primary) / 0.08);
   color: rgb(var(--text-primary));
 }
 .mv-help-btn-active {
-  background-color: rgb(var(--accent) / 0.14);
+  background-color: rgb(var(--accent) / 0.16);
   color: rgb(var(--text-primary));
 }
 .mv-check-label {
@@ -287,50 +287,47 @@ const MODAL_CSS = `
   width: 16px;
   height: 16px;
   border-radius: 5px;
-  border: 1px solid rgb(var(--border) / 0.9);
-  background-color: rgb(var(--bg-card));
+  border: none;
+  background-color: rgb(var(--text-primary) / 0.12);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
 }
 .mv-check-box-checked {
   background-color: rgb(var(--accent));
-  border-color: rgb(var(--accent));
   color: rgb(var(--bg-main));
 }
 .mv-check-label:has(input:focus-visible) .mv-check-box {
-  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.18);
+  box-shadow: 0 0 0 3px rgb(var(--accent) / 0.22);
 }
 .mv-btn-secondary {
-  background-color: rgb(var(--bg-card));
-  border: 1px solid rgb(var(--border) / 0.78);
+  background-color: rgb(var(--text-primary) / 0.08);
+  border: none;
   color: rgb(var(--text-primary));
-  border-radius: 8px;
-  padding: 0.4rem 0.8rem;
+  border-radius: 9999px;
+  padding: 0.42rem 0.9rem;
   font-size: 12px;
   font-weight: 500;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.03);
-  transition: border-color 150ms ease, background-color 150ms ease, opacity 150ms ease;
+  transition: background-color 150ms ease, opacity 150ms ease;
   cursor: pointer;
 }
 .mv-btn-secondary:hover:not(:disabled) {
-  border-color: rgb(var(--text-muted) / 0.5);
-  background-color: rgb(var(--bg-input) / 0.5);
+  background-color: rgb(var(--text-primary) / 0.14);
 }
 .mv-btn-secondary:disabled {
-  opacity: 0.45;
+  opacity: 0.4;
   cursor: not-allowed;
 }
 .mv-review-chip {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  background-color: rgb(var(--bg-input) / 0.8);
-  border: 1px solid rgb(var(--border) / 0.55);
-  border-radius: 7px;
-  padding: 0.2rem 0.3rem 0.2rem 0.55rem;
+  background-color: rgb(var(--text-primary) / 0.08);
+  border: none;
+  border-radius: 9999px;
+  padding: 0.25rem 0.35rem 0.25rem 0.7rem;
   max-width: 100%;
 }
 .mv-field-row-3 {
@@ -345,11 +342,11 @@ const MODAL_CSS = `
 }
 @container (min-width: 560px) {
   .mv-field-row-3 {
-    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 0.7fr) minmax(0, 1.25fr);
     gap: 0.75rem;
   }
   .mv-ip-opts-3 {
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr) minmax(0, 1.3fr);
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.95fr) minmax(0, 1.35fr);
     gap: 0.75rem;
   }
 }
@@ -389,17 +386,26 @@ export function AddCameraModal({
   const [ipPreviewWidth, setIpPreviewWidth] = useState<number>(PREVIEW_WIDTH_DEFAULT)
   const [ipCodec, setIpCodec] = useState<RtspCodec>(RTSP_CODEC_DEFAULT)
   const [ipEconomyMode, setIpEconomyMode] = useState<boolean>(true)
+  const [showAdvanced, setShowAdvanced] = useState(false)
   const [helpTopic, setHelpTopic] = useState<HelpTopic>(null)
   const [rememberCredentials, setRememberCredentials] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const [clearingCache, setClearingCache] = useState(false)
-  const [clearCacheSuccess, setClearCacheSuccess] = useState(false)
   const [discoveredIpCameras, setDiscoveredIpCameras] = useState<
-    Array<{ id: string; name: string; ip: string; suggestedUrl: string }>
+    Array<{
+      id: string
+      name: string
+      ip: string
+      suggestedUrl: string
+      hardware?: string
+      location?: string
+      protocol?: 'onvif' | 'rtsp'
+      mac?: string
+    }>
   >([])
   const [isDiscovering, setIsDiscovering] = useState(false)
   const [selectedDiscoveredUrl, setSelectedDiscoveredUrl] = useState('')
+  const hasAutoDiscoveredRef = useRef(false)
 
   const webcamCameras = allCameras.filter((c) => c.source === 'webcam')
   const ipCameras = allCameras.filter((c) => c.source === 'ip')
@@ -409,7 +415,16 @@ export function AddCameraModal({
     try {
       const res = await runCommand<{
         ok: boolean
-        cameras?: Array<{ id: string; name: string; ip: string; suggestedUrl: string }>
+        cameras?: Array<{
+          id: string
+          name: string
+          ip: string
+          suggestedUrl: string
+          hardware?: string
+          location?: string
+          protocol?: 'onvif' | 'rtsp'
+          mac?: string
+        }>
       }>('discover_cameras', { timeoutMs: 2500 })
       if (res?.cameras && Array.isArray(res.cameras)) {
         setDiscoveredIpCameras(res.cameras)
@@ -420,11 +435,17 @@ export function AddCameraModal({
     }
   }, [runCommand])
 
+  // Start network discovery immediately when the modal opens (even on Webcam tab)
+  // so IP cameras are already ready by the time the user switches tabs.
   useEffect(() => {
-    if (isOpen && isActive && activeTab === 'ip') {
-      void fetchDiscoveredCameras()
+    if (!isOpen || !isActive) {
+      hasAutoDiscoveredRef.current = false
+      return
     }
-  }, [isOpen, isActive, activeTab, fetchDiscoveredCameras])
+    if (hasAutoDiscoveredRef.current) return
+    hasAutoDiscoveredRef.current = true
+    void fetchDiscoveredCameras()
+  }, [isOpen, isActive, fetchDiscoveredCameras])
 
   const isDiscoveredCameraActive = useCallback(
     (cam: { id: string; name: string; ip: string; suggestedUrl: string }): boolean => {
@@ -554,10 +575,9 @@ export function AddCameraModal({
     setPendingWebcamIds([])
     setPendingIpDrafts([])
     setHelpTopic(null)
+    setShowAdvanced(false)
     setModalError(null)
     setSubmitting(false)
-    setClearingCache(false)
-    setClearCacheSuccess(false)
     setShowPassword(false)
     setIpUrl('')
     setIpName('')
@@ -784,22 +804,6 @@ export function AddCameraModal({
     setModalError(null)
   }
 
-  const handleClearCache = async () => {
-    setClearingCache(true)
-    setClearCacheSuccess(false)
-    setModalError(null)
-    try {
-      const cleanUrl = parseCameraAuth(ipUrl.trim()).cleanUrl
-      await runCommand('clear_camera_cache', { url: cleanUrl || undefined })
-      setClearCacheSuccess(true)
-      setTimeout(() => setClearCacheSuccess(false), 4000)
-    } catch (err) {
-      setModalError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setClearingCache(false)
-    }
-  }
-
   const pendingCount = pendingWebcamIds.length + pendingIpDrafts.length
   const hasUnsavedIpInput = ipUrl.trim() !== '' || ipName.trim() !== ''
   const hasUnsavedValidIp = isValidIpUrl(ipUrl)
@@ -869,12 +873,58 @@ export function AddCameraModal({
 
   const activeWebcamCount = webcamCameras.length - webcamOptions.length
 
+  const resolveSavedAlias = (cam: { id: string; ip: string; suggestedUrl: string }): string => {
+    const cleanUrl = parseCameraAuth(cam.suggestedUrl || '').cleanUrl.trim()
+    const cleanId = cleanUrl ? `ip:${cleanUrl}` : ''
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(`${EXT_ID}:camera-names`)
+        if (raw) {
+          const aliases = JSON.parse(raw) as Record<string, string>
+          const direct = aliases[cleanId] || aliases[cleanUrl] || aliases[cam.suggestedUrl] || aliases[cam.id]
+          if (direct) return direct
+        }
+      }
+    } catch { }
+    const matchCam = allCameras.find(
+      (c) =>
+        isSameCameraId(c.id, cam.id) ||
+        (cleanId && isSameCameraId(c.id, cleanId)) ||
+        (cleanUrl && isSameCameraId(c.id, cleanUrl)) ||
+        (cam.ip && (c.id.includes(`://${cam.ip}:`) || c.id.includes(`://${cam.ip}/`)))
+    )
+    if (
+      matchCam?.name &&
+      matchCam.name !== t('cameras.defaultIpName') &&
+      matchCam.name !== t('cameras.fallbackName')
+    ) {
+      return matchCam.name
+    }
+    return ''
+  }
+
   const discoveredOptions: CustomSelectOption[] = discoveredIpCameras.map((cam) => {
     const isCamActive = isDiscoveredCameraActive(cam)
+    const savedAlias = resolveSavedAlias(cam)
+    const rawName = (savedAlias || cam.name || '').trim()
+    const baseName = rawName.replace(new RegExp(`\\s*\\(${cam.ip.replace(/\./g, '\\.')}\\)\\s*$`), '').trim() || rawName
+    const extraHint =
+      cam.location && cam.location.toLowerCase() !== baseName.toLowerCase()
+        ? cam.location
+        : cam.hardware && cam.hardware.toLowerCase() !== baseName.toLowerCase()
+          ? cam.hardware
+          : !savedAlias && cam.mac
+            ? cam.mac.slice(-5).toUpperCase()
+            : ''
+    const label = extraHint
+      ? `${baseName} · ${extraHint} (${cam.ip})`
+      : baseName.includes(cam.ip)
+        ? baseName
+        : `${baseName} (${cam.ip})`
     return {
       value: cam.suggestedUrl,
-      label: `${cam.name} (${cam.ip})`,
-      badge: isCamActive ? t('cameras.addModal.activeBadge') : 'ONVIF',
+      label,
+      badge: isCamActive ? t('cameras.addModal.activeBadge') : cam.protocol === 'rtsp' ? 'RTSP' : 'ONVIF',
       badgeVariant: isCamActive ? 'success' : 'default'
     }
   })
@@ -905,14 +955,14 @@ export function AddCameraModal({
         aria-labelledby="vision-camera-dialog-title"
         className="mv-addcam-canvas flex-1 min-h-0 flex flex-col bg-bg"
       >
-        {/* Clean Full-Canvas Header + Flush Underline Tabs */}
-        <header className="border-b border-border/30 bg-bg shrink-0">
+        {/* Clean Borderless Header + Floating Tabs */}
+        <header className="bg-bg shrink-0">
           <div className="mv-canvas-inner">
-            <div className="flex items-start justify-between gap-4 pt-4 pb-2">
+            <div className="flex items-start justify-between gap-4 pt-4 pb-2.5">
               <div className="min-w-0">
                 <h2
                   id="vision-camera-dialog-title"
-                  className="text-base font-semibold text-text tracking-tight truncate"
+                  className="text-lg font-semibold text-text tracking-tight truncate"
                 >
                   {t('cameras.addModal.title')}
                 </h2>
@@ -924,7 +974,7 @@ export function AddCameraModal({
                 type="button"
                 onClick={onClose}
                 aria-label={t('common.close')}
-                className="w-8 h-8 rounded-lg bg-transparent hover:bg-input text-text-muted hover:text-text flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                className="w-8 h-8 rounded-full bg-transparent hover:bg-input text-text-muted hover:text-text flex items-center justify-center shrink-0 transition-colors cursor-pointer"
               >
                 <svg
                   className="w-4 h-4"
@@ -941,13 +991,13 @@ export function AddCameraModal({
               </button>
             </div>
 
-            <div role="tablist" className="flex items-center gap-6">
+            <div role="tablist" className="flex items-center gap-1.5 pb-1">
               <button
                 type="button"
                 role="tab"
                 aria-selected={activeTab === 'webcam'}
                 onClick={() => setActiveTab('webcam')}
-                className={`mv-addcam-tab text-[13px] flex items-center gap-2 transition-colors cursor-pointer ${
+                className={`mv-addcam-tab text-xs flex items-center gap-2 transition-colors cursor-pointer ${
                   activeTab === 'webcam'
                     ? 'text-text font-semibold'
                     : 'text-text-muted hover:text-text font-medium'
@@ -963,7 +1013,7 @@ export function AddCameraModal({
                 role="tab"
                 aria-selected={activeTab === 'ip'}
                 onClick={() => setActiveTab('ip')}
-                className={`mv-addcam-tab text-[13px] flex items-center gap-2 transition-colors cursor-pointer ${
+                className={`mv-addcam-tab text-xs flex items-center gap-2 transition-colors cursor-pointer ${
                   activeTab === 'ip'
                     ? 'text-text font-semibold'
                     : 'text-text-muted hover:text-text font-medium'
@@ -979,7 +1029,7 @@ export function AddCameraModal({
 
         {/* Flat, Clean Single-Column Workbench Body */}
         <div className="mv-form-body flex-1 min-h-0 overflow-y-auto custom-scrollbar">
-          <div className="mv-canvas-inner py-3.5">
+          <div className="mv-canvas-inner py-2.5">
             {activeTab === 'webcam' && (
               <div className="space-y-3 py-0.5 overflow-visible">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1024,22 +1074,46 @@ export function AddCameraModal({
 
             {activeTab === 'ip' && (
               <div className="space-y-3.5">
-                {/* Network Discovery */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-text">
-                      {t('cameras.addModal.networkCamerasAvailable')}
-                    </label>
+                {/* Auto-discovery on local network (dropdown stays unlocked, calm signal indicator while scanning) */}
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <div className="inline-flex items-center gap-1.5">
+                      <label className="text-[11px] font-medium text-text-muted">
+                        {t('cameras.addModal.networkCamerasAvailable')}
+                      </label>
+                      {isDiscovering ? (
+                        <span
+                          aria-label={t('cameras.addModal.searchingNetwork')}
+                          title={t('cameras.addModal.searchingNetwork')}
+                          className="inline-flex items-center text-text-muted/80 animate-pulse"
+                        >
+                          <svg
+                            className="w-3.5 h-3.5"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                            <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+                            <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                            <line x1="12" y1="20" x2="12.01" y2="20" />
+                          </svg>
+                        </span>
+                      ) : null}
+                    </div>
                     <button
                       type="button"
                       disabled={isDiscovering}
                       onClick={() => void fetchDiscoveredCameras()}
-                      className="inline-flex items-center gap-1.5 text-xs text-text-muted hover:text-text transition-colors cursor-pointer disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 text-[11px] text-text-muted hover:text-text transition-opacity cursor-pointer disabled:opacity-50 disabled:cursor-default"
                       title={t('cameras.addModal.refreshDiscovery')}
                     >
                       <svg
-                        style={isDiscovering ? { color: 'rgb(var(--accent))' } : undefined}
-                        className={`w-3.5 h-3.5 ${isDiscovering ? 'animate-spin' : ''}`}
+                        className="w-3 h-3"
                         viewBox="0 0 24 24"
                         fill="none"
                         stroke="currentColor"
@@ -1050,56 +1124,32 @@ export function AddCameraModal({
                         <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
                         <path d="M21 21v-5h-5" />
                       </svg>
-                      <span>
-                        {isDiscovering ? t('cameras.addModal.searchingNetwork') : t('cameras.addModal.refreshDiscovery')}
-                      </span>
+                      <span>{t('cameras.addModal.refreshDiscovery')}</span>
                     </button>
                   </div>
 
-                  {isDiscovering && discoveredOptions.length === 0 ? (
-                    <div className="text-xs text-text-muted py-1.5 flex items-center gap-2">
-                      <svg
-                        style={{ color: 'rgb(var(--accent))' }}
-                        className="w-3.5 h-3.5 animate-spin"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                      >
-                        <path d="M21 12a9 9 0 1 1-6.219-8.56" />
-                      </svg>
-                      <span>{t('cameras.addModal.searchingNetwork')}</span>
-                    </div>
-                  ) : discoveredOptions.length > 0 ? (
-                    <div className="relative overflow-visible z-30">
-                      <CustomSelect
-                        value={selectedDiscoveredUrl}
-                        onChange={handleSelectDiscoveredCamera}
-                        options={discoveredOptions}
-                        placeholder={t('cameras.addModal.selectDiscoveredCamera')}
-                        size="sm"
-                        direction="down"
-                        className="w-full"
-                      />
-                    </div>
-                  ) : (
-                    <div className="border-l-2 border-border/50 pl-3 py-0.5 space-y-1">
-                      <p className="text-[11px] font-medium text-text">
-                        {t('cameras.addModal.noNetworkCamerasTitle')}
-                      </p>
-                      <ul className="space-y-0.5 text-[11px] leading-relaxed text-text-muted list-disc pl-4">
-                        <li>{t('cameras.addModal.noNetworkCamerasHintNvr')}</li>
-                        <li>{t('cameras.addModal.noNetworkCamerasHintWifi')}</li>
-                        <li>{t('cameras.addModal.noNetworkCamerasHintManual')}</li>
-                      </ul>
-                    </div>
-                  )}
+                  <div className="relative overflow-visible z-30">
+                    <CustomSelect
+                      value={selectedDiscoveredUrl}
+                      onChange={handleSelectDiscoveredCamera}
+                      options={discoveredOptions}
+                      placeholder={t('cameras.addModal.selectDiscoveredCamera')}
+                      emptyText={
+                        isDiscovering
+                          ? t('cameras.addModal.searchingNetwork')
+                          : t('cameras.addModal.noNetworkCamerasTitle')
+                      }
+                      size="sm"
+                      direction="down"
+                      className="w-full"
+                    />
+                  </div>
                 </div>
 
-                {/* Connection & Credentials */}
-                <div className="space-y-2.5">
+                {/* Manual URL & Credentials (flat, directly on canvas) */}
+                <div className="space-y-3">
                   <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
                       <label htmlFor="vision-ip-url" className="text-[11px] font-medium text-text-muted">
                         {t('cameras.addModal.urlLabel')}
                       </label>
@@ -1183,7 +1233,7 @@ export function AddCameraModal({
 
                   <div className="mv-field-row-3">
                     <div>
-                      <label htmlFor="vision-ip-name" className="block text-[11px] font-medium text-text-muted mb-1">
+                      <label htmlFor="vision-ip-name" className="block text-[11px] font-medium text-text-muted mb-1.5">
                         {t('cameras.addModal.nameLabel')}{' '}
                         <span className="text-text-muted/60 font-normal">{t('cameras.addModal.nameOptional')}</span>
                       </label>
@@ -1197,7 +1247,7 @@ export function AddCameraModal({
                     </div>
 
                     <div>
-                      <label htmlFor="vision-ip-username" className="block text-[11px] font-medium text-text-muted mb-1">
+                      <label htmlFor="vision-ip-username" className="block text-[11px] font-medium text-text-muted mb-1.5">
                         {t('cameras.addModal.usernameLabel')}
                       </label>
                       <input
@@ -1210,7 +1260,7 @@ export function AddCameraModal({
                     </div>
 
                     <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
                         <label htmlFor="vision-ip-password" className="block text-[11px] font-medium text-text-muted">
                           {t('cameras.addModal.passwordLabel')}
                         </label>
@@ -1256,171 +1306,8 @@ export function AddCameraModal({
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Stream & Transport Options */}
-                <div className="space-y-2.5">
-                  <div className="mv-ip-opts-3 items-end">
-                    <div>
-                      <span id="vision-ip-transport-label" className="block text-[11px] font-medium text-text-muted mb-1">
-                        {t('cameras.addModal.transportLabel')}
-                      </span>
-                      <div role="radiogroup" aria-labelledby="vision-ip-transport-label" className="mv-seg-group">
-                        {(['udp', 'tcp'] as const).map((mode) => {
-                          const selected = ipTransport === mode
-                          const helpActive = helpTopic === mode
-                          return (
-                            <div
-                              key={mode}
-                              className={`mv-seg-item ${selected ? 'mv-seg-item-active' : ''}`}
-                            >
-                              <label className="mv-seg-label">
-                                <input
-                                  type="radio"
-                                  name="vision-ip-transport"
-                                  value={mode}
-                                  checked={selected}
-                                  onChange={() => setIpTransport(mode)}
-                                  className="mv-sr-only"
-                                />
-                                <span>
-                                  {t(mode === 'tcp' ? 'cameras.addModal.transportTcp' : 'cameras.addModal.transportUdp')}
-                                </span>
-                              </label>
-                              <button
-                                type="button"
-                                onClick={() => toggleHelp(mode)}
-                                aria-label={t('cameras.addModal.transportHelpAbout', { mode: mode.toUpperCase() })}
-                                aria-expanded={helpActive}
-                                className={`mv-help-btn ${helpActive ? 'mv-help-btn-active' : ''}`}
-                              >
-                                ?
-                              </button>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <label htmlFor="vision-ip-preview-width" className="text-[11px] font-medium text-text-muted truncate">
-                          {t('cameras.addModal.previewWidthLabel')}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleHelp('previewWidth')}
-                          aria-label={t('cameras.addModal.previewWidthHelp')}
-                          aria-expanded={helpTopic === 'previewWidth'}
-                          className={`mv-help-btn ${helpTopic === 'previewWidth' ? 'mv-help-btn-active' : ''}`}
-                        >
-                          ?
-                        </button>
-                      </div>
-                      <div className="mv-select-wrap">
-                        <select
-                          id="vision-ip-preview-width"
-                          value={ipPreviewWidth}
-                          onChange={(e) => setIpPreviewWidth(resolvePreviewWidth(Number(e.target.value)))}
-                          className="mv-input mv-select"
-                        >
-                          {PREVIEW_WIDTH_OPTIONS.map((width) => (
-                            <option key={width} value={width}>
-                              {t(`cameras.addModal.previewWidth${width}`)}
-                            </option>
-                          ))}
-                        </select>
-                        <svg
-                          aria-hidden="true"
-                          className="mv-select-chevron w-3.5 h-3.5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                        >
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </div>
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <label htmlFor="vision-ip-codec" className="text-[11px] font-medium text-text-muted truncate">
-                          {t('cameras.addModal.codecLabel')}
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => toggleHelp('codec')}
-                          aria-label={t('cameras.addModal.codecHelp')}
-                          aria-expanded={helpTopic === 'codec'}
-                          className={`mv-help-btn ${helpTopic === 'codec' ? 'mv-help-btn-active' : ''}`}
-                        >
-                          ?
-                        </button>
-                      </div>
-                      <div className="mv-select-wrap">
-                        <select
-                          id="vision-ip-codec"
-                          value={ipCodec}
-                          onChange={(e) => setIpCodec(resolveRtspCodec(e.target.value))}
-                          className="mv-input mv-select"
-                        >
-                          <option value="h264">{t('cameras.addModal.codecH264')}</option>
-                          <option value="h265">{t('cameras.addModal.codecH265')}</option>
-                        </select>
-                        <svg
-                          aria-hidden="true"
-                          className="mv-select-chevron w-3.5 h-3.5"
-                          viewBox="0 0 24 24"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                        >
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                    <div className="flex items-center gap-2">
-                      <button
-                        id="vision-ip-economy"
-                        type="button"
-                        role="switch"
-                        aria-checked={ipEconomyMode}
-                        onClick={() => setIpEconomyMode((v) => !v)}
-                        style={{
-                          backgroundColor: ipEconomyMode ? 'rgb(var(--accent))' : 'rgb(var(--border))'
-                        }}
-                        className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
-                      >
-                        <span
-                          style={{
-                            backgroundColor: 'var(--color-bg-main)',
-                            transform: ipEconomyMode ? 'translateX(18px)' : 'translateX(2px)',
-                            transition: 'transform 150ms ease'
-                          }}
-                          className="inline-block h-3.5 w-3.5 rounded-full shadow-sm"
-                        />
-                      </button>
-                      <label
-                        htmlFor="vision-ip-economy"
-                        className="text-xs font-medium text-text cursor-pointer select-none"
-                      >
-                        {t('cameras.addModal.economyModeLabel')}
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => toggleHelp('economy')}
-                        aria-label={t('cameras.addModal.economyModeLabel')}
-                        aria-expanded={helpTopic === 'economy'}
-                        className={`mv-help-btn ${helpTopic === 'economy' ? 'mv-help-btn-active' : ''}`}
-                      >
-                        ?
-                      </button>
-                    </div>
-
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <label className="mv-check-label">
                       <input
                         type="checkbox"
@@ -1448,48 +1335,6 @@ export function AddCameraModal({
                       </span>
                       <span>{t('cameras.addModal.rememberIp')}</span>
                     </label>
-                  </div>
-
-                  {helpText ? (
-                    <p
-                      role="status"
-                      style={{
-                        backgroundColor: 'rgb(var(--bg-input) / 0.65)',
-                        borderLeft: '2px solid rgb(var(--accent) / 0.65)'
-                      }}
-                      className="rounded-r-lg px-3 py-2 text-[11px] leading-relaxed text-text-muted"
-                    >
-                      {helpText}
-                    </p>
-                  ) : null}
-                </div>
-
-                {/* Utility & Batch Action Row */}
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      disabled={clearingCache}
-                      onClick={() => void handleClearCache()}
-                      title={t('cameras.addModal.clearCacheHelp')}
-                      className="inline-flex items-center gap-1.5 rounded-lg text-text-muted hover:text-text hover:bg-input text-xs font-medium px-2.5 py-1.5 transition-colors disabled:opacity-50 cursor-pointer"
-                    >
-                      <svg
-                        className={`w-3.5 h-3.5 ${clearingCache ? 'animate-spin' : ''}`}
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
-                        <path d="M21 3v5h-5" />
-                        <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
-                        <path d="M3 21v-5h5" />
-                      </svg>
-                      <span>{clearingCache ? t('cameras.addModal.clearCacheLoading') : t('cameras.addModal.clearCacheBtn')}</span>
-                    </button>
 
                     <button
                       type="button"
@@ -1503,17 +1348,211 @@ export function AddCameraModal({
                       <span>{t('cameras.addModal.addToSelection')}</span>
                     </button>
                   </div>
+                </div>
 
-                  {clearCacheSuccess ? (
-                    <p
-                      role="status"
-                      style={{ color: 'rgb(var(--success))' }}
-                      className="text-xs flex items-center gap-1.5"
-                    >
-                      <span>✓</span>
-                      <span>{t('cameras.addModal.clearCacheSuccess')}</span>
-                    </p>
-                  ) : null}
+                {/* Collapsible advanced settings dropdown (flat, directly on canvas) */}
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    aria-expanded={showAdvanced}
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="w-full flex items-center justify-between gap-3 py-1.5 text-left text-text-muted hover:text-text transition-colors cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                      <svg
+                        className={`w-3.5 h-3.5 transition-transform duration-150 ${showAdvanced ? 'rotate-90' : ''}`}
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                      >
+                        <polyline points="9 18 15 12 9 6" />
+                      </svg>
+                      <span>{t('cameras.addModal.advancedSection')}</span>
+                    </span>
+                    <span className="text-[11px] text-text-muted/70 tabular-nums">
+                      {ipTransport.toUpperCase()} · {ipPreviewWidth} · {ipCodec.toUpperCase()}
+                    </span>
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="pt-2.5 space-y-2.5">
+                      <div className="mv-ip-opts-3 items-end">
+                        <div>
+                          <span id="vision-ip-transport-label" className="block text-[11px] font-medium text-text-muted mb-1.5">
+                            {t('cameras.addModal.transportLabel')}
+                          </span>
+                          <div role="radiogroup" aria-labelledby="vision-ip-transport-label" className="mv-seg-group">
+                            {(['udp', 'tcp'] as const).map((mode) => {
+                              const selected = ipTransport === mode
+                              const helpActive = helpTopic === mode
+                              return (
+                                <div
+                                  key={mode}
+                                  className={`mv-seg-item ${selected ? 'mv-seg-item-active' : ''}`}
+                                >
+                                  <label className="mv-seg-label">
+                                    <input
+                                      type="radio"
+                                      name="vision-ip-transport"
+                                      value={mode}
+                                      checked={selected}
+                                      onChange={() => setIpTransport(mode)}
+                                      className="mv-sr-only"
+                                    />
+                                    <span>
+                                      {t(mode === 'tcp' ? 'cameras.addModal.transportTcp' : 'cameras.addModal.transportUdp')}
+                                    </span>
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleHelp(mode)}
+                                    aria-label={t('cameras.addModal.transportHelpAbout', { mode: mode.toUpperCase() })}
+                                    aria-expanded={helpActive}
+                                    className={`mv-help-btn ${helpActive ? 'mv-help-btn-active' : ''}`}
+                                  >
+                                    ?
+                                  </button>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1.5">
+                            <label htmlFor="vision-ip-preview-width" className="text-[11px] font-medium text-text-muted truncate">
+                              {t('cameras.addModal.previewWidthLabel')}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => toggleHelp('previewWidth')}
+                              aria-label={t('cameras.addModal.previewWidthHelp')}
+                              aria-expanded={helpTopic === 'previewWidth'}
+                              className={`mv-help-btn ${helpTopic === 'previewWidth' ? 'mv-help-btn-active' : ''}`}
+                            >
+                              ?
+                            </button>
+                          </div>
+                          <div className="mv-select-wrap">
+                            <select
+                              id="vision-ip-preview-width"
+                              value={ipPreviewWidth}
+                              onChange={(e) => setIpPreviewWidth(resolvePreviewWidth(Number(e.target.value)))}
+                              className="mv-input mv-select"
+                            >
+                              {PREVIEW_WIDTH_OPTIONS.map((width) => (
+                                <option key={width} value={width}>
+                                  {t(`cameras.addModal.previewWidth${width}`)}
+                                </option>
+                              ))}
+                            </select>
+                            <svg
+                              aria-hidden="true"
+                              className="mv-select-chevron w-3.5 h-3.5"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                            >
+                              <polyline points="6 9 12 15 18 9" />
+                            </svg>
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-1 mb-1.5">
+                            <label htmlFor="vision-ip-codec" className="text-[11px] font-medium text-text-muted truncate">
+                              {t('cameras.addModal.codecLabel')}
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => toggleHelp('codec')}
+                              aria-label={t('cameras.addModal.codecHelp')}
+                              aria-expanded={helpTopic === 'codec'}
+                              className={`mv-help-btn ${helpTopic === 'codec' ? 'mv-help-btn-active' : ''}`}
+                            >
+                              ?
+                            </button>
+                          </div>
+                          <div className="mv-select-wrap">
+                            <select
+                              id="vision-ip-codec"
+                              value={ipCodec}
+                              onChange={(e) => setIpCodec(resolveRtspCodec(e.target.value))}
+                              className="mv-input mv-select"
+                            >
+                              <option value="h264">{t('cameras.addModal.codecH264')}</option>
+                              <option value="h265">{t('cameras.addModal.codecH265')}</option>
+                            </select>
+                            <svg
+                              aria-hidden="true"
+                              className="mv-select-chevron w-3.5 h-3.5"
+                              viewBox="0 0 24 24"
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                            >
+                              <polyline points="6 9 12 15 18 9" />
+                            </svg>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <button
+                          id="vision-ip-economy"
+                          type="button"
+                          role="switch"
+                          aria-checked={ipEconomyMode}
+                          onClick={() => setIpEconomyMode((v) => !v)}
+                          style={{
+                            backgroundColor: ipEconomyMode ? 'rgb(var(--accent))' : 'rgb(var(--text-primary) / 0.16)'
+                          }}
+                          className="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer"
+                        >
+                          <span
+                            style={{
+                              backgroundColor: 'var(--color-bg-main)',
+                              transform: ipEconomyMode ? 'translateX(18px)' : 'translateX(2px)',
+                              transition: 'transform 150ms ease'
+                            }}
+                            className="inline-block h-3.5 w-3.5 rounded-full shadow-sm"
+                          />
+                        </button>
+                        <label
+                          htmlFor="vision-ip-economy"
+                          className="text-xs font-medium text-text-muted cursor-pointer select-none"
+                        >
+                          {t('cameras.addModal.economyModeLabel')}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => toggleHelp('economy')}
+                          aria-label={t('cameras.addModal.economyModeLabel')}
+                          aria-expanded={helpTopic === 'economy'}
+                          className={`mv-help-btn ${helpTopic === 'economy' ? 'mv-help-btn-active' : ''}`}
+                        >
+                          ?
+                        </button>
+                      </div>
+
+                      {helpText ? (
+                        <p
+                          role="status"
+                          style={{
+                            backgroundColor: 'rgb(var(--text-primary) / 0.05)'
+                          }}
+                          className="rounded-xl px-3.5 py-2 text-[11px] leading-relaxed text-text-muted"
+                        >
+                          {helpText}
+                        </p>
+                      ) : null}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
@@ -1524,7 +1563,7 @@ export function AddCameraModal({
         {pendingCount > 0 && (
           <section
             aria-label={t('cameras.addModal.review')}
-            className="shrink-0 border-t border-border/20 bg-card/50"
+            className="shrink-0 bg-card/40"
           >
             <div className="mv-canvas-inner py-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 min-w-0">
@@ -1582,18 +1621,17 @@ export function AddCameraModal({
           </section>
         )}
 
-        {/* Clean Full-Width Desktop Footer */}
-        <footer className="shrink-0 border-t border-border/30 bg-bg">
+        {/* Clean Borderless Footer */}
+        <footer className="shrink-0 bg-bg">
           <div className="mv-canvas-inner py-2.5 flex flex-col gap-2">
             {modalError ? (
               <p
                 role="alert"
                 style={{
                   backgroundColor: 'rgb(var(--error) / 0.12)',
-                  borderColor: 'rgb(var(--error) / 0.35)',
                   color: 'rgb(var(--error))'
                 }}
-                className="w-full text-xs border rounded-lg px-3 py-2 text-left leading-relaxed"
+                className="w-full text-xs rounded-xl px-3.5 py-2.5 text-left leading-relaxed"
               >
                 {modalError}
               </p>
@@ -1607,7 +1645,7 @@ export function AddCameraModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="rounded-lg hover:bg-input text-text-muted hover:text-text px-4 py-2 text-xs font-medium transition-colors cursor-pointer"
+                  className="rounded-full hover:bg-input text-text-muted hover:text-text px-4 py-2 text-xs font-medium transition-colors cursor-pointer"
                 >
                   {t('common.cancel')}
                 </button>
@@ -1615,7 +1653,7 @@ export function AddCameraModal({
                   type="button"
                   disabled={submitting || effectivePendingCount === 0}
                   onClick={() => void handleConfirm()}
-                  className={`rounded-lg px-4 py-2 text-xs font-semibold transition-opacity ${
+                  className={`rounded-full px-5 py-2 text-xs font-semibold transition-opacity ${
                     effectivePendingCount === 0 || submitting
                       ? 'bg-input/50 text-text-muted/50 cursor-not-allowed'
                       : 'bg-text text-bg hover:opacity-90 cursor-pointer'

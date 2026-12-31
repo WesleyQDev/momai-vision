@@ -12,6 +12,9 @@ export interface DiscoveredIpCamera {
   ip: string
   port?: number
   name: string
+  hardware?: string
+  location?: string
+  protocol?: 'onvif' | 'rtsp'
   urn?: string
   mac?: string
   xaddrs?: string[]
@@ -26,7 +29,12 @@ const MAX_XADDR_ENTRIES = 8
 const MAX_SCOPES_LENGTH = 4096
 const MAX_SCOPE_ENTRY_LENGTH = 300
 const MAX_SCOPE_ENTRIES = 64
-export const ARP_FALLBACK_CONCURRENCY = 8
+export const ARP_FALLBACK_CONCURRENCY = 16
+
+const DISCOVERY_WS_MAX_WAIT_MS = 1100
+const DISCOVERY_WS_EARLY_EXIT_MS = 300
+const DISCOVERY_TCP_TIMEOUT_MS = 300
+let activeDiscoveryPromise: Promise<DiscoveredIpCamera[]> | null = null
 
 function generateUuid(): string {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
@@ -135,6 +143,8 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
     : []
 
   let extractedName = ''
+  let extractedHardware = ''
+  let extractedLocation = ''
   for (const s of scopes) {
     try {
       const decoded = decodeURIComponent(s)
@@ -142,9 +152,13 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
         extractedName = sanitizeDisplayName(
           decoded.replace(/.*onvif:\/\/www\.onvif\.org\/name\//i, '')
         )
-      } else if (!extractedName && decoded.includes('onvif://www.onvif.org/hardware/')) {
-        extractedName = sanitizeDisplayName(
+      } else if (decoded.includes('onvif://www.onvif.org/hardware/')) {
+        extractedHardware = sanitizeDisplayName(
           decoded.replace(/.*onvif:\/\/www\.onvif\.org\/hardware\//i, '')
+        )
+      } else if (decoded.includes('onvif://www.onvif.org/location/')) {
+        extractedLocation = sanitizeDisplayName(
+          decoded.replace(/.*onvif:\/\/www\.onvif\.org\/location\//i, '')
         )
       }
     } catch {}
@@ -171,7 +185,7 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
   if (!ip) return null
 
   const id = urn || `onvif:${ip}`
-  const name = extractedName || `Câmera ONVIF (${ip})`
+  const name = extractedName || extractedHardware || `Câmera ONVIF (${ip})`
   const urlHost = formatHostForUrl(ip)
   const defaultUrl = `rtsp://${urlHost}:554/onvif1`
   const allSuggestedUrls = [
@@ -186,6 +200,9 @@ export function parseWsDiscoveryResponse(xml: string, rinfoAddress: string): Dis
     ip,
     port: 554,
     name,
+    ...(extractedHardware ? { hardware: extractedHardware } : {}),
+    ...(extractedLocation ? { location: extractedLocation } : {}),
+    protocol: 'onvif',
     urn,
     xaddrs: validatedXaddrs,
     suggestedUrl: defaultUrl,
@@ -216,31 +233,60 @@ export async function lookupArpMac(targetIp: string): Promise<string | null> {
   return null
 }
 
+export interface ArpEntry {
+  ip: string
+  mac?: string
+}
+
+/**
+ * Extrai IPs e MACs válidos a partir da saída de `arp -a` em uma única passada.
+ */
+export function parseArpOutput(stdout: string): ArpEntry[] {
+  const entries: ArpEntry[] = []
+  const seen = new Set<string>()
+  const lines = stdout.split('\n')
+  for (const line of lines) {
+    const ipMatch = line.trim().match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/)
+    if (!ipMatch) continue
+    const ip = ipMatch[1]
+    if (
+      seen.has(ip) ||
+      ip.startsWith('127.') ||
+      ip.startsWith('169.254.') ||
+      ip.startsWith('224.') ||
+      ip.startsWith('239.') ||
+      ip.endsWith('.255')
+    ) {
+      continue
+    }
+    seen.add(ip)
+    const macMatch = line.match(
+      /([0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2}[:-][0-9a-fA-F]{2})/
+    )
+    const mac = macMatch ? macMatch[1].toLowerCase().replace(/-/g, ':') : undefined
+    entries.push({ ip, mac })
+  }
+  return entries
+}
+
+/**
+ * Lê todos os IPs e MACs descobertos na tabela ARP do sistema em uma única chamada.
+ */
+async function listArpEntries(timeoutMs = 1000): Promise<ArpEntry[]> {
+  try {
+    const { stdout } = await execFileAsync('arp', ['-a'], { timeout: Math.max(400, timeoutMs) })
+    return parseArpOutput(stdout)
+  } catch {
+    return []
+  }
+}
+
 /**
  * Lê todos os IPs descobertos na tabela ARP do Windows.
  */
 export async function listArpIps(): Promise<string[]> {
-  const ips: string[] = []
-  try {
-    const { stdout } = await execFileAsync('arp', ['-a'], { timeout: 2000 })
-    const lines = stdout.split('\n')
-    for (const line of lines) {
-      const match = line.trim().match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})/)
-      if (match) {
-        const ip = match[1]
-        if (
-          !ip.startsWith('127.') &&
-          !ip.startsWith('169.254.') &&
-          !ip.startsWith('224.') &&
-          !ip.startsWith('239.') &&
-          !ip.endsWith('.255')
-        ) {
-          ips.push(ip)
-        }
-      }
-    }
-  } catch {}
-  return ips
+  const entries = await listArpEntries()
+  return entries.map((e) => e.ip)
 }
 
 export async function mapWithConcurrency<T, R>(
@@ -292,9 +338,20 @@ function probeTcpPort(ip: string, port: number, timeoutMs = 600): Promise<boolea
 
 /**
  * Dispara sonda WS-Discovery em todas as interfaces de rede locais ativas
- * e faz fallback para scan rápido de portas nos aparelhos da rede local.
+ * e faz fallback para scan rápido paralelo de portas nos aparelhos da tabela ARP.
  */
-export async function discoverOnvifCameras(timeoutMs = 2500): Promise<DiscoveredIpCamera[]> {
+export function discoverOnvifCameras(timeoutMs = 2500): Promise<DiscoveredIpCamera[]> {
+  if (activeDiscoveryPromise) return activeDiscoveryPromise
+  const run = runDiscoverOnvifCameras(timeoutMs).finally(() => {
+    activeDiscoveryPromise = null
+  })
+  activeDiscoveryPromise = run
+  return run
+}
+
+async function runDiscoverOnvifCameras(timeoutMs = 2500): Promise<DiscoveredIpCamera[]> {
+  const budgetMs = Math.max(800, timeoutMs)
+  const deadline = Date.now() + budgetMs
   const results = new Map<string, DiscoveredIpCamera>()
   const ifaces = os.networkInterfaces()
   const activeLocalInterfaces: Array<{ name: string; ip: string; broadcastIp?: string }> = []
@@ -316,23 +373,30 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
     }
   }
 
-  // 1. Descoberta WS-Discovery via UDP em todas as interfaces
+  // 1. Descoberta WS-Discovery via UDP com saída antecipada após primeiras respostas
   const bufNvt = Buffer.from(buildWsDiscoveryProbeXml('nvt'), 'utf8')
   const bufGen = Buffer.from(buildWsDiscoveryProbeXml('generic'), 'utf8')
   await new Promise<void>((resolve) => {
     const sockets: dgram.Socket[] = []
     let closed = false
+    let earlyExitTimer: ReturnType<typeof setTimeout> | null = null
 
     const cleanup = () => {
       if (closed) return
       closed = true
+      if (earlyExitTimer) {
+        clearTimeout(earlyExitTimer)
+        earlyExitTimer = null
+      }
+      clearTimeout(timer)
       for (const s of sockets) {
         try { s.close() } catch {}
       }
       resolve()
     }
 
-    const timer = setTimeout(cleanup, Math.min(timeoutMs, 2200))
+    const wsWaitMs = Math.min(budgetMs, DISCOVERY_WS_MAX_WAIT_MS)
+    const timer = setTimeout(cleanup, wsWaitMs)
 
     for (const iface of activeLocalInterfaces) {
       try {
@@ -344,6 +408,8 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
             const parsed = parseWsDiscoveryResponse(msg.toString('utf8'), rinfo.address)
             if (parsed && !results.has(parsed.ip)) {
               results.set(parsed.ip, parsed)
+              if (earlyExitTimer) clearTimeout(earlyExitTimer)
+              earlyExitTimer = setTimeout(cleanup, DISCOVERY_WS_EARLY_EXIT_MS)
             }
           } catch {}
         })
@@ -374,45 +440,51 @@ export async function discoverOnvifCameras(timeoutMs = 2500): Promise<Discovered
     }
 
     if (sockets.length === 0) {
-      clearTimeout(timer)
-      resolve()
+      cleanup()
     }
   })
 
-  // 2. Fallback: Se nenhuma câmera foi encontrada ou para enriquecer com aparelhos que fecham UDP,
-  // testa portas RTSP (554) e ONVIF (5000/8000/80) nos IPs da tabela ARP
-  try {
-    const arpIps = await listArpIps()
-    const candidates = arpIps.filter(
-      (ip) => !results.has(ip) && isValidCameraHost(ip)
-    )
+  // 2. Fallback paralelo limitado pelo deadline restante (MAC lido na mesma passada do ARP)
+  const remainingBeforeArp = deadline - Date.now()
+  if (remainingBeforeArp > 150) {
+    try {
+      const arpEntries = await listArpEntries(Math.min(1000, remainingBeforeArp))
+      const candidates = arpEntries.filter(
+        (entry) => !results.has(entry.ip) && isValidCameraHost(entry.ip)
+      )
 
-    await mapWithConcurrency(candidates, ARP_FALLBACK_CONCURRENCY, async (ip) => {
-      const hasRtsp = await probeTcpPort(ip, 554, 500)
-      const hasOnvifPort =
-        hasRtsp || (await probeTcpPort(ip, 5000, 500)) || (await probeTcpPort(ip, 8000, 500))
+      await mapWithConcurrency(candidates, ARP_FALLBACK_CONCURRENCY, async (entry) => {
+        const remaining = deadline - Date.now()
+        if (remaining < 80) return
+        const probeTimeout = Math.min(DISCOVERY_TCP_TIMEOUT_MS, remaining)
+        const [hasRtsp, has5000, has8000] = await Promise.all([
+          probeTcpPort(entry.ip, 554, probeTimeout),
+          probeTcpPort(entry.ip, 5000, probeTimeout),
+          probeTcpPort(entry.ip, 8000, probeTimeout)
+        ])
 
-      if (hasRtsp || hasOnvifPort) {
-        const mac = await lookupArpMac(ip)
-        const fallbackEntry: DiscoveredIpCamera = {
-          id: `ip:${ip}`,
-          ip,
-          port: 554,
-          name: `Câmera de Rede (${ip})`,
-          mac: mac || undefined,
-          suggestedUrl: `rtsp://${ip}:554/onvif1`,
-          allSuggestedUrls: [
-            `rtsp://${ip}:554/onvif1`,
-            `rtsp://${ip}:554/onvif2`,
-            `rtsp://${ip}:554/live/ch0`
-          ]
+        if (hasRtsp || has5000 || has8000) {
+          const fallbackEntry: DiscoveredIpCamera = {
+            id: `ip:${entry.ip}`,
+            ip: entry.ip,
+            port: 554,
+            name: 'Câmera de Rede',
+            protocol: 'rtsp',
+            mac: entry.mac,
+            suggestedUrl: `rtsp://${entry.ip}:554/onvif1`,
+            allSuggestedUrls: [
+              `rtsp://${entry.ip}:554/onvif1`,
+              `rtsp://${entry.ip}:554/onvif2`,
+              `rtsp://${entry.ip}:554/live/ch0`
+            ]
+          }
+          if (!results.has(entry.ip)) {
+            results.set(entry.ip, fallbackEntry)
+          }
         }
-        if (!results.has(ip)) {
-          results.set(ip, fallbackEntry)
-        }
-      }
-    })
-  } catch {}
+      })
+    } catch {}
+  }
 
   return Array.from(results.values())
 }

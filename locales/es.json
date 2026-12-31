@@ -112,6 +112,7 @@
       "selectDiscoveredCamera": "Seleccione una cámara detectada...",
       "refreshDiscovery": "Buscar de nuevo en la red",
       "manualUrl": "O introduzca la URL manualmente",
+      "advancedSection": "Ajustes avanzados",
       "nameLabel": "Nombre",
       "nameOptional": "— opcional",
       "namePlaceholder": "Nombre de la cámara (ej.: Garaje, Entrada)",

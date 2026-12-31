@@ -112,6 +112,7 @@
       "selectDiscoveredCamera": "Seleziona una telecamera rilevata...",
       "refreshDiscovery": "Cerca di nuovo nella rete",
       "manualUrl": "Oppure inserisci l'URL manualmente",
+      "advancedSection": "Impostazioni avanzate",
       "nameLabel": "Nome",
       "nameOptional": "— facoltativo",
       "namePlaceholder": "Nome telecamera (es.: Garage, Ingresso)",

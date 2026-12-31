@@ -578,6 +578,7 @@ describe('VisionPage — modo de conexão da câmera IP (TCP/UDP)', () => {
     await screen.findByText('MomAI Vision')
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
 
     const group = screen.getByRole('radiogroup', { name: /Modo de conexão/i })
     const radios = within(group).getAllByRole('radio') as HTMLInputElement[]
@@ -611,6 +612,7 @@ describe('VisionPage — modo de conexão da câmera IP (TCP/UDP)', () => {
     await screen.findByText('MomAI Vision')
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
 
     fireEvent.click(screen.getByRole('radio', { name: 'UDP' }))
     fireEvent.change(screen.getByPlaceholderText('Nome da câmera (ex.: Garagem, Entrada)'), { target: { value: 'Quintal' } })
@@ -645,6 +647,7 @@ describe('VisionPage — modo de conexão da câmera IP (TCP/UDP)', () => {
     await screen.findByText('MomAI Vision')
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
 
     expect(screen.queryByText(/Alternativa sem controle/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Sobre o modo UDP' }))
@@ -670,6 +673,7 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     fireEvent.change(screen.getByPlaceholderText('Nome da câmera (ex.: Garagem, Entrada)'), { target: { value: 'Quintal' } })
     fireEvent.change(screen.getByPlaceholderText(/URL \(http/), { target: { value: 'rtsp://192.168.0.4:554/onvif2' } })
     fireEvent.change(screen.getByPlaceholderText('Senha da câmera (se houver)'), { target: { value: 'pass123' } })
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
     fireEvent.click(screen.getByRole('radio', { name: 'TCP' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }))
     fireEvent.click(screen.getByText('Adicionar à seleção'))
@@ -701,6 +705,7 @@ describe('VisionPage — lembrar credenciais e preferências da câmera IP', () 
     })
     expect((screen.getByPlaceholderText('Senha da câmera (se houver)') as HTMLInputElement).value).toBe('')
     expect(screen.getByText('(pré-preenchido)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
     expect((screen.getByRole('radio', { name: 'TCP' }) as HTMLInputElement).checked).toBe(true)
     expect((screen.getByRole('checkbox', { name: 'Lembrar credenciais e preferências' }) as HTMLInputElement).checked).toBe(true)
     expectNoPasswordStoredInLocalStorage('pass123')
@@ -1025,6 +1030,9 @@ describe('VisionPage — cache de monitoramentos', () => {
     render(<VisionPage />)
 
     // Rendered from the cache without waiting for the poll to finish.
+    const monitoringTab = screen.getByRole('button', { name: /Monitoramento\s*\(1\)/i })
+    expect(monitoringTab).toBeTruthy()
+    fireEvent.click(monitoringTab)
     expect(screen.getByText('Pausar')).toBeTruthy()
 
     // The poll still refreshes the list in the background.
@@ -1163,46 +1171,15 @@ describe('VisionPage — frame direto do host só para webcam', () => {
 })
 
 describe('VisionPage — Limpar Cache e Conexões da câmera IP', () => {
-  it('chama clear_camera_cache ao clicar no botão de limpar cache no modal de adicionar câmera', async () => {
-    const { calls } = setupServer({ cameras: [] })
-    render(<VisionPage />)
-    await screen.findByText('MomAI Vision')
-    await openCameraModal()
-    fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
-
-    fireEvent.change(screen.getByPlaceholderText(/URL \(http/), { target: { value: 'rtsp://admin:pass@192.168.0.2:554/onvif1' } })
-    const clearBtn = screen.getByRole('button', { name: /Limpar Cache e Conexões/i })
-    expect(clearBtn).toBeTruthy()
-    fireEvent.click(clearBtn)
-
-    await waitFor(() => {
-      const clearCall = calls.find((c) => c.toolName === 'clear_camera_cache')
-      expect(clearCall).toBeTruthy()
-      expect(clearCall!.args.url).toBe('rtsp://192.168.0.2:554/onvif1')
-    })
-
-    await screen.findByText(/Conexões e cache limpos!/i)
-  })
-
-  it('mantém o modo de conexão selecionado (UDP) ao limpar o cache', async () => {
+  it('não exibe Limpar Cache e Conexões no modal de adicionar câmera (fica apenas no Editar)', async () => {
     setupServer({ cameras: [] })
     render(<VisionPage />)
     await screen.findByText('MomAI Vision')
     await openCameraModal()
     fireEvent.click(screen.getByRole('tab', { name: /Câmeras IP/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Ajustes avançados/i }))
 
-    // Seleciona UDP
-    const udpRadio = screen.getByRole('radio', { name: /UDP/i }) as HTMLInputElement
-    fireEvent.click(udpRadio)
-    expect(udpRadio.checked).toBe(true)
-
-    // Clica em limpar cache
-    const clearBtn = screen.getByRole('button', { name: /Limpar Cache e Conexões/i })
-    fireEvent.click(clearBtn)
-    await screen.findByText(/Conexões e cache limpos!/i)
-
-    // Confirma que UDP continua selecionado (não foi forçado para TCP)
-    expect(udpRadio.checked).toBe(true)
+    expect(screen.queryByRole('button', { name: /Limpar Cache e Conexões/i })).toBeNull()
   })
 
   it('fecha o modal ao disparar o evento momai:close_automation_modal (navegação lateral)', async () => {

@@ -374,7 +374,50 @@ const VISION_EYE_BLINK_CSS = `
   0%, 88%, 92%, 100% { transform: scaleY(1); }
   90% { transform: scaleY(0.12); }
 }
+@keyframes mv-reload-breathe {
+  0%, 100% { opacity: 0.4; transform: scale(0.94); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
 .vision-eye-blink { animation: vision-eye-blink 3.2s ease-in-out infinite; transform-origin: center; display: inline-flex; }
+
+/* Replace dizzy spinning on reload icon with a calm breathing pulse */
+.mv-reload-btn svg.animate-spin {
+  animation: mv-reload-breathe 1.6s ease-in-out infinite !important;
+}
+
+.mv-surface {
+  background: rgb(var(--text-primary) / 0.042);
+  box-shadow: inset 0 1px 0 rgb(var(--text-primary) / 0.045);
+}
+.mv-surface-hover:hover {
+  background: rgb(var(--text-primary) / 0.068);
+}
+.mv-floating-bar {
+  background: rgb(var(--bg-sidebar) / 0.9);
+  color: rgb(var(--text-primary));
+  box-shadow: 0 8px 24px rgb(var(--bg-sidebar) / 0.45);
+}
+.mv-pill {
+  background: rgb(var(--text-primary) / 0.07);
+  transition: background-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+.mv-pill:hover {
+  background: rgb(var(--text-primary) / 0.12);
+}
+.mv-tab {
+  color: rgb(var(--text-muted));
+  background: transparent;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+.mv-tab:hover {
+  color: rgb(var(--text-primary));
+  background: rgb(var(--text-primary) / 0.045);
+}
+.mv-tab-active {
+  color: rgb(var(--text-primary));
+  background: rgb(var(--text-primary) / 0.088);
+  font-weight: 600;
+}
 `
 
 function VisionBlinkStyleTag(): JSX.Element {
@@ -1833,10 +1876,10 @@ function ToolbarDropdown({
         title={label}
         aria-haspopup="menu"
         aria-expanded={isOpen}
-        style={{ borderRadius: 10 }}
-        className={`h-9 px-3 flex items-center gap-1.5 border cursor-pointer select-none transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40 ${isOpen
-          ? 'bg-input text-text border-border'
-          : 'bg-input/50 hover:bg-input text-text-muted hover:text-text border-border/40'
+        style={{ borderRadius: 9999 }}
+        className={`h-8 px-3 flex items-center gap-1.5 cursor-pointer select-none transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-border ${isOpen
+          ? 'mv-tab-active text-text'
+          : 'mv-pill text-text-muted hover:text-text'
           }`}
       >
         <span className="flex items-center justify-center w-4 h-4 shrink-0">{icon}</span>
@@ -1856,8 +1899,8 @@ function ToolbarDropdown({
       {isOpen ? (
         <div
           role="menu"
-          style={{ minWidth: 220, marginTop: 6, borderRadius: 12 }}
-          className={`absolute top-full z-50 py-1 border border-border/50 bg-card/95 backdrop-blur-md shadow-2xl animate-fadeIn overflow-hidden ${align === 'right' ? 'right-0' : 'left-0'
+          style={{ minWidth: 220, marginTop: 6, borderRadius: 14 }}
+          className={`absolute top-full z-50 py-1.5 bg-card/95 backdrop-blur-md shadow-2xl animate-fadeIn overflow-hidden ${align === 'right' ? 'right-0' : 'left-0'
             }`}
         >
           {children}
@@ -3142,15 +3185,15 @@ export const CameraCard = memo(function CameraCard({
       </div>
 
       <div
-        className={`relative flex flex-col h-full rounded-lg bg-card border overflow-hidden shadow-md transition-all ${isDragging
-          ? 'opacity-40 scale-95 border-emerald-500/50'
+        className={`relative flex flex-col h-full rounded-2xl mv-surface overflow-hidden transition-all duration-200 ${isDragging
+          ? 'opacity-40 scale-95'
           : isDragOver
-            ? 'border-2 border-emerald-400 bg-emerald-500/10 shadow-emerald-500/20 scale-[1.02]'
-            : 'border-border/30 hover:border-border/60'
+            ? 'ring-2 ring-border scale-[1.015]'
+            : 'mv-surface-hover'
           }`}
       >
         <div
-          className="relative w-full aspect-video bg-input/40 rounded-t-lg overflow-hidden shrink-0 cursor-pointer select-none"
+          className="relative w-full aspect-video bg-input/40 rounded-t-2xl overflow-hidden shrink-0 cursor-pointer select-none"
           style={{ aspectRatio: '16 / 9' }}
           onDoubleClick={(e) => {
             if (!isEditingZone && onExpand) {
@@ -3195,24 +3238,23 @@ export const CameraCard = memo(function CameraCard({
           )}
           {isPaused && (
             <div
-              className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-transparent p-4 text-center cursor-pointer select-none"
+              className="absolute inset-0 z-30 flex flex-col items-center justify-center p-4 text-center cursor-pointer select-none transition-colors"
+              style={{ background: 'rgb(var(--bg-sidebar) / 0.28)' }}
               onClick={(e) => {
                 e.stopPropagation()
                 onTogglePause?.()
               }}
             >
               <div
-                className="w-12 h-12 rounded-full bg-card/85 hover:bg-card border border-border/60 text-text hover:text-emerald-400 flex items-center justify-center mb-2 shadow-2xl backdrop-blur-md transition-all hover:scale-110 active:scale-95 cursor-pointer"
+                className="w-14 h-14 rounded-full mv-floating-bar flex items-center justify-center mb-2.5 backdrop-blur-md transition-all hover:scale-105 active:scale-95 cursor-pointer"
                 title={t('cameras.resumeVideo')}
               >
                 <svg className="w-5 h-5 ml-0.5" viewBox="0 0 24 24" fill="currentColor">
                   <polygon points="5 3 19 12 5 21 5 3" />
                 </svg>
               </div>
-              <div className="bg-card/85 backdrop-blur-md border border-border/50 px-3 py-1 rounded-full shadow-lg flex flex-col items-center">
-                <span className="text-xs font-semibold text-text">{t('cameras.pausedBadge')}</span>
-                <span className="text-[10px] text-text-muted">{t('cameras.pausedSubtitle')}</span>
-              </div>
+              <span className="text-xs font-semibold text-white drop-shadow-md">{t('cameras.pausedBadge')}</span>
+              <span className="text-[11px] text-white/80 drop-shadow-md mt-0.5">{t('cameras.pausedSubtitle')}</span>
             </div>
           )}
           {/* Bounding boxes — SVG overlay (filtrado por zona, respeita Mostrar boxes) */}
@@ -3237,9 +3279,9 @@ export const CameraCard = memo(function CameraCard({
             onUndo={handleUndoDraftPoint}
           />
 
-          {/* Real-time transfer rate in KB/S (top-right corner, Yoosee style) */}
+          {/* Real-time transfer rate in KB/S (top-right corner, subtle pill) */}
           {hasFrame && kbs > 0 && !isEditingZone ? (
-            <div className="absolute top-2 right-2 z-20 text-[10px] font-mono font-semibold bg-card/65 text-accent px-1.5 py-0.5 rounded shadow-sm tracking-wide">
+            <div className="absolute top-2.5 right-2.5 z-20 text-[10px] font-mono font-medium bg-card/75 backdrop-blur-md text-text-muted px-2 py-0.5 rounded-full tracking-wide transition-opacity duration-150 group-hover:opacity-0">
               {kbs} KB/S
             </div>
           ) : null}
@@ -3258,12 +3300,12 @@ export const CameraCard = memo(function CameraCard({
             </div>
           ) : null}
 
-          {/* Top Header Bar Inside Card: Zone Pen, Expand & Close/Remove Buttons */}
+          {/* Top Floating Action Pill Inside Card (high-contrast over bright sky) */}
           <div
             draggable={false}
             onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
-            className={`absolute top-0 right-0 z-30 flex items-center gap-0.5 bg-card/90 backdrop-blur-md p-1 rounded-bl-xl border-b border-l border-border/40 shadow-sm transition-all duration-200 ${isEditingZone || confirmingRemove
+            className={`absolute top-2.5 right-2.5 z-30 flex items-center gap-0.5 mv-floating-bar backdrop-blur-md px-1.5 py-1 rounded-full transition-all duration-200 ${isEditingZone || confirmingRemove
               ? 'opacity-100 scale-100'
               : 'opacity-0 scale-95 group-hover:opacity-100 group-hover:scale-100 focus-within:opacity-100 focus-within:scale-100 max-sm:opacity-100 max-sm:scale-100'
               }`}
@@ -3425,7 +3467,7 @@ export const CameraCard = memo(function CameraCard({
         {isEditingZone ? (
           <div
             data-testid="card-zone-dock"
-            className="flex items-center justify-center px-2 py-2 bg-card/95 shrink-0 border-t border-border/30 overflow-x-auto animate-fadeIn select-none"
+            className="flex items-center justify-center px-2 py-2.5 shrink-0 overflow-x-auto animate-fadeIn select-none"
           >
             <ZoneEditorBar
               compact
@@ -3439,10 +3481,26 @@ export const CameraCard = memo(function CameraCard({
             />
           </div>
         ) : (
-          <div className="flex items-center justify-between px-3 py-2 bg-card/95 shrink-0 border-t border-border/30">
-            <span className="text-[11px] text-text-muted font-medium px-1 flex items-center gap-1.5">
-              <span className={`w-1.5 h-1.5 rounded-full ${isPaused ? 'bg-amber-500' : camera.online ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`} />
-              {isPaused ? t('cameras.pausedBadge') : camera.source === 'webcam' ? t('cameras.optWebcam') : t('cameras.mjpegTag')}
+          <div className="flex items-center justify-between px-3.5 py-2.5 shrink-0">
+            <span className="text-[11px] text-text-muted font-medium px-0.5 flex items-center gap-1.5">
+              {isPaused ? (
+                <svg className="w-3 h-3 opacity-75 shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="4" width="4" height="16" rx="1" />
+                  <rect x="14" y="4" width="4" height="16" rx="1" />
+                </svg>
+              ) : (
+                <svg className="w-3.5 h-3.5 opacity-75 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M23 7l-7 5 7 5V7z" />
+                  <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
+                </svg>
+              )}
+              <span>
+                {isPaused
+                  ? t('cameras.pausedBadge')
+                  : camera.source === 'webcam'
+                    ? t('cameras.optWebcam')
+                    : t('cameras.mjpegTag')}
+              </span>
             </span>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -3454,9 +3512,9 @@ export const CameraCard = memo(function CameraCard({
                     e.stopPropagation()
                     onTogglePtz(camera)
                   }}
-                  className={`w-7 h-7 rounded-lg border transition-all flex items-center justify-center shadow-md active:scale-95 cursor-pointer ${isPtzOpen
-                    ? 'bg-card text-text border-border shadow-sm'
-                    : 'bg-input hover:bg-card border-border/40 text-text-muted hover:text-text'
+                  className={`w-7 h-7 rounded-full transition-all flex items-center justify-center active:scale-95 cursor-pointer ${isPtzOpen
+                    ? 'mv-tab-active text-text'
+                    : 'mv-pill text-text-muted hover:text-text'
                     }`}
                   title={t('cameras.ptzControl')}
                   aria-label={t('cameras.ptzControl')}
@@ -3476,16 +3534,16 @@ export const CameraCard = memo(function CameraCard({
                   </svg>
                 </button>
               )}
-              {/* Reload: rebuild the camera source when the feed is stuck */}
+              {/* Reload: never animate while paused; subtle breathing pulse when reconnecting */}
               <button
                 disabled={reloading}
                 onClick={() => void handleReloadCamera()}
-                className="w-7 h-7 rounded-lg bg-input hover:bg-card border border-border/40 text-text transition-all flex items-center justify-center shadow-md active:scale-95 disabled:opacity-70"
+                className="mv-reload-btn w-7 h-7 rounded-full mv-pill text-text-muted hover:text-text transition-all flex items-center justify-center active:scale-95 disabled:opacity-60 cursor-pointer"
                 title={t('cameras.reload')}
                 aria-label={t('cameras.reload')}
               >
                 <svg
-                  className={`w-3.5 h-3.5 ${reloading || reconnecting || cachedFrameShown ? 'animate-spin' : ''}`}
+                  className={`w-3.5 h-3.5 ${!isPaused && (reloading || reconnecting || cachedFrameShown) ? 'animate-spin' : ''}`}
                   viewBox="0 0 24 24"
                   fill="none"
                   stroke="currentColor"
@@ -3497,15 +3555,20 @@ export const CameraCard = memo(function CameraCard({
                 </svg>
               </button>
 
-              {/* Interactive Print Button with Depth & State Feedback */}
+              {/* Interactive Print Button */}
               <button
                 disabled={printStatus === 'capturing'}
                 onClick={handleTakeSnapshot}
-                className={`text-[11px] font-medium rounded-lg px-3 py-1.5 transition-all flex items-center gap-1.5 shadow-md active:scale-95 border border-border/40 ${printStatus === 'success'
-                  ? 'bg-emerald-600 text-white border-transparent'
+                style={
+                  printStatus === 'success'
+                    ? { backgroundColor: 'rgb(var(--success))', color: 'rgb(var(--bg-main))' }
+                    : undefined
+                }
+                className={`text-[11px] font-medium rounded-full px-3 py-1.5 transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer ${printStatus === 'success'
+                  ? ''
                   : printStatus === 'capturing'
-                    ? 'bg-input text-text opacity-80'
-                    : 'bg-input hover:bg-card text-text'
+                    ? 'mv-pill text-text opacity-75'
+                    : 'mv-pill text-text'
                   }`}
               >
                 {printStatus === 'success' ? (
@@ -3558,7 +3621,7 @@ function AddCameraCard({ onClick }: { onClick: () => void }): JSX.Element {
       <button
         onClick={onClick}
         type="button"
-        className="group relative rounded-lg border border-dashed border-border/50 hover:border-border bg-input/40 hover:bg-input/80 transition-all duration-200 flex flex-col items-center justify-center text-center overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 h-full cursor-pointer min-w-0 flex-1"
+        className="group relative rounded-2xl mv-surface mv-surface-hover transition-all duration-200 flex flex-col items-center justify-center text-center overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-border h-full cursor-pointer min-w-0 flex-1"
       >
         {/* Spacer invisível com o mesmo aspect-ratio 16:9 + altura da barra inferior do CameraCard */}
         <span className="block w-full aspect-video shrink-0 invisible pointer-events-none select-none" style={{ aspectRatio: '16 / 9' }} aria-hidden="true" />
@@ -3566,7 +3629,7 @@ function AddCameraCard({ onClick }: { onClick: () => void }): JSX.Element {
 
         {/* Conteúdo centralizado ocupando todo o card */}
         <span className="absolute inset-0 flex flex-col items-center justify-center p-6">
-          <span className="w-9 h-9 rounded-lg bg-card border border-border/40 text-text-muted group-hover:text-text flex items-center justify-center mb-3 transition-all duration-200">
+          <span className="w-10 h-10 rounded-full mv-pill text-text-muted group-hover:text-text flex items-center justify-center mb-3 transition-all duration-200">
             <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <path d="M12 5v14M5 12h14" />
             </svg>
@@ -4277,18 +4340,35 @@ function ExpandedCameraModal({
   return (
     <div data-testid="expanded-camera" data-camera-card-id={camera?.id} className="absolute inset-0 z-50 bg-bg overflow-hidden flex flex-col animate-fadeIn">
       <div className="h-full flex flex-col min-h-0">
-        <div ref={headerRef} data-testid="expanded-header" className="relative z-40 flex flex-wrap items-center gap-x-3 gap-y-2 px-3 sm:px-6 py-3 border-b border-border/40 bg-card/85 backdrop-blur-md shrink-0">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isPaused ? 'bg-amber-400' : cachedFrameShown ? 'bg-amber-400 animate-pulse' : camera.online ? 'bg-emerald-400' : 'bg-red-500'}`} />
-            <h2 className="text-sm sm:text-base font-bold text-text truncate min-w-0">{formatCameraName(camera.name, camera.source, t)}</h2>
-            <span className="hidden sm:inline text-xs text-text-muted shrink-0">({isPaused ? t('cameras.pausedBadge') : isWebcam ? t('cameras.optWebcam') : t('cameras.ipSlashRtsp')})</span>
+        <div
+          ref={headerRef}
+          data-testid="expanded-header"
+          style={{ backgroundColor: 'rgb(var(--bg-main) / 0.92)' }}
+          className="relative z-40 flex flex-wrap items-center gap-x-2.5 gap-y-2 px-3 sm:px-6 py-3 backdrop-blur-md shrink-0"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <span
+              className="w-2 h-2 rounded-full shrink-0"
+              style={{
+                backgroundColor: isPaused || cachedFrameShown
+                  ? 'rgb(var(--warning))'
+                  : camera.online
+                    ? 'rgb(var(--success))'
+                    : 'rgb(var(--error))'
+              }}
+            />
+            <h2 className="text-sm sm:text-base font-semibold text-text truncate min-w-0 tracking-tight">{formatCameraName(camera.name, camera.source, t)}</h2>
+            <span className="hidden sm:inline text-xs text-text-muted shrink-0">{isPaused ? t('cameras.pausedBadge') : isWebcam ? t('cameras.optWebcam') : t('cameras.ipSlashRtsp')}</span>
             {kbs > 0 && !isPaused ? (
-              <span className="text-[11px] font-mono font-semibold bg-black/60 text-emerald-300 px-2 py-0.5 rounded border border-emerald-500/20 shrink-0">
+              <span className="text-[11px] font-mono font-medium bg-input/65 text-text-muted px-2.5 py-0.5 rounded-full shrink-0 tabular-nums">
                 {kbs} KB/S
               </span>
             ) : null}
             {cachedFrameShown ? (
-              <span className="text-[10px] font-medium text-amber-300 bg-amber-500/20 px-1.5 py-0.5 rounded-full border border-amber-500/30 shrink-0 animate-pulse">
+              <span
+                className="text-[10px] font-medium px-2 py-0.5 rounded-full shrink-0 animate-pulse"
+                style={{ backgroundColor: 'rgb(var(--warning) / 0.14)', color: 'rgb(var(--warning))' }}
+              >
                 {t('cameras.connecting')}
               </span>
             ) : null}
@@ -4298,9 +4378,9 @@ function ExpandedCameraModal({
             <button
               type="button"
               onClick={onTogglePtz}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-all shadow-sm active:scale-95 cursor-pointer ${isPtzOpen
-                ? 'bg-card text-text border-border shadow-sm'
-                : 'bg-input/80 hover:bg-card border-border/40 text-text-muted hover:text-text'
+              className={`h-8 flex items-center gap-1.5 px-3 rounded-full text-xs font-medium transition-all active:scale-95 cursor-pointer ${isPtzOpen
+                ? 'mv-tab-active text-text'
+                : 'mv-pill text-text-muted hover:text-text'
                 }`}
               title={t('cameras.ptzControl')}
               aria-label={t('cameras.ptzControl')}
@@ -4618,8 +4698,8 @@ function ExpandedCameraModal({
               }}
               title={t('common.close')}
               aria-label={t('common.close')}
-              style={{ borderRadius: 10 }}
-              className="h-9 px-3 flex items-center gap-1.5 border border-border/40 bg-input/50 hover:bg-input text-text-muted hover:text-text cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
+              style={{ borderRadius: 9999 }}
+              className="h-8 px-3 flex items-center gap-1.5 mv-pill text-text-muted hover:text-text cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-border"
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18" />
@@ -6174,7 +6254,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
   }, [])
 
   const handleDetections = applyDetections
-  const [activeTab, setActiveTab] = useState<'cameras' | 'alerts' | 'gallery' | 'settings'>('cameras')
+  const [activeTab, setActiveTab] = useState<'cameras' | 'monitoring' | 'alerts' | 'gallery' | 'settings'>('cameras')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -6447,9 +6527,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
   }, [contextMenu])
 
   const fetchActiveAutomationTriggers = useCallback(async (): Promise<any[]> => {
-    const base =
-      (window as any).api?.getApiBaseUrl?.() ||
-      (window.parent as any)?.api?.getApiBaseUrl?.()
+    const base = (window as any).api?.getApiBaseUrl?.() || ''
     if (!base) return []
 
     try {
@@ -7781,9 +7859,9 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
   }, [])
 
   const tabClass = (tab: string) =>
-    `px-3.5 py-1.5 text-xs font-medium rounded-md transition-all border ${activeTab === tab
-      ? 'bg-card text-text border-border/60 shadow-sm'
-      : 'bg-input text-text-muted border-border/30 hover:text-text hover:bg-card'
+    `px-3.5 py-1.5 text-xs font-medium rounded-xl transition-all cursor-pointer ${activeTab === tab
+      ? 'mv-tab-active text-text'
+      : 'mv-tab text-text-muted'
     }`
 
   /** Nome amigável da câmera do monitor, sem vazar ids internos (`webcam:…`). */
@@ -7888,30 +7966,40 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
       detail: { triggerProvider: 'momai-vision' }
     })
     window.dispatchEvent(evt)
+    const host = (window as any).api || (window as any).momaiAPI
+    if (host?.openAutomationModal) {
+      void host.openAutomationModal({})
+      return
+    }
     if (window.parent && window.parent !== window) {
-      window.parent.dispatchEvent(evt)
+      try {
+        window.parent.dispatchEvent(evt)
+      } catch {
+        // Cross-origin parent (sandboxed frame): the bridge above handles it.
+      }
     }
   }
 
   return (
-    <div className="relative w-full h-full min-h-screen max-h-screen overflow-y-auto p-4 md:p-6 text-text custom-scrollbar">
+    <div className="relative w-full h-full min-h-screen max-h-screen overflow-y-auto px-5 py-5 md:px-7 md:py-6 text-text custom-scrollbar">
+      <VisionBlinkStyleTag />
       {/* Content owns the vertical rhythm; overlays stay siblings of this
           wrapper so space-y margins never offset their absolute inset-0. */}
       <div className="space-y-5">
-        <header className="flex items-center justify-between mb-5">
-          <div>
-            <h1 className="text-xl font-bold flex items-center gap-2 text-text">
-              <span className="text-text-muted">
-                <VisionIcon />
-              </span>{' '}
-              MomAI Vision
+        <header className="flex items-center justify-between gap-4">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold tracking-tight flex items-center gap-2.5 text-text">
+              <span className="text-text-muted shrink-0">
+                <VisionIcon className="w-6 h-6" />
+              </span>
+              <span>MomAI Vision</span>
             </h1>
           </div>
           <div className="flex items-center gap-2 ml-auto">
             <button
               disabled={isRefreshing}
               onClick={() => void refresh()}
-              className="text-xs rounded-md bg-input hover:bg-card border border-border/40 text-text-muted hover:text-text px-3 py-1.5 transition-all flex items-center gap-1.5 active:scale-95 disabled:opacity-60"
+              className="mv-reload-btn text-xs font-medium rounded-full mv-pill text-text-muted hover:text-text px-3.5 py-1.5 transition-all flex items-center gap-1.5 active:scale-95 disabled:opacity-60 cursor-pointer"
               title={t('page.refreshCameras')}
             >
               <svg
@@ -7931,9 +8019,12 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
           </div>
         </header>
 
-        <nav className="flex gap-2 mb-5">
+        <nav className="flex items-center gap-1.5 flex-wrap">
           <button className={tabClass('cameras')} onClick={() => setActiveTab('cameras')}>
             {t('nav.cameras')}
+          </button>
+          <button className={tabClass('monitoring')} onClick={() => setActiveTab('monitoring')}>
+            {t('nav.monitoring')} {monitors.length > 0 ? `(${monitors.length})` : ''}
           </button>
           <button className={tabClass('alerts')} onClick={() => setActiveTab('alerts')}>
             {t('nav.alerts')} {alerts.length > 0 ? `(${alerts.length})` : ''}
@@ -7948,7 +8039,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
 
         {/* Avisos de erro são redirecionados silenciosamente para o console (logs do dev) */}
 
-        {/* Tab: Cameras Grid */}
+        {/* Tab: Cameras */}
         {activeTab === 'cameras' ? (
           <section>
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5 md:gap-6 items-stretch">
@@ -7993,22 +8084,26 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
               ))}
               <AddCameraCard onClick={() => setIsModalOpen(true)} />
             </div>
+          </section>
+        ) : null}
 
-            {!expandedCamera && (
-              <MonitoringSection
-                monitors={monitors}
-                cameras={cameras}
-                onTogglePause={setMonitorPausedState}
-                onTogglePauseAll={setMonitorsPausedBulk}
-                onEdit={(m) => {
-                  setEditingMonitor(m)
-                  setIsMonitorModalOpen(true)
-                }}
-                onRemove={removeMonitor}
-                onAddMonitor={openAutomationModal}
-                resolveCameraLabel={monitorCameraLabel}
-              />
-            )}
+        {/* Tab: Monitoring */}
+        {activeTab === 'monitoring' ? (
+          <section className="animate-fadeIn">
+            <MonitoringSection
+              compact
+              monitors={monitors}
+              cameras={cameras}
+              onTogglePause={setMonitorPausedState}
+              onTogglePauseAll={setMonitorsPausedBulk}
+              onEdit={(m) => {
+                setEditingMonitor(m)
+                setIsMonitorModalOpen(true)
+              }}
+              onRemove={removeMonitor}
+              onAddMonitor={openAutomationModal}
+              resolveCameraLabel={monitorCameraLabel}
+            />
           </section>
         ) : null}
 
@@ -8048,11 +8143,12 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
               ) : null}
             </div>
             {alerts.length === 0 ? (
-              <div className="rounded-lg border border-border/40 bg-card/40 px-6 py-8 text-center text-xs text-text-muted">
+              <div className="rounded-2xl mv-surface px-6 py-12 text-center text-xs text-text-muted">
                 {t('alerts.emptyFeed')}
               </div>
             ) : (
               <>
+                <div className="space-y-2.5">
                 {alerts
                   .slice((alertsPage - 1) * ITEMS_PER_PAGE, alertsPage * ITEMS_PER_PAGE)
                   .map((alert: Alert) => {
@@ -8064,18 +8160,17 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                     const cameraLabel = formatCameraName(alert.cameraName, 'webcam', t) || t('cameras.fallbackName')
                     const classLabel = alert.className ? localizedClassLabel(alert.className, t) : ''
                     const confidence = alert.confidence ? `${Math.round(alert.confidence * 100)}%` : ''
-                    // Descrição e trigger repetem a mesma informação ("Detectei pessoa" /
-                    // "Pessoa"); mostra só uma delas.
                     const secondary = alert.description || (alert.triggeredBy ? localizedTriggerLabel(alert, t) : '')
                     return (
                       <div
                         key={alertKey(alert)}
                         onContextMenu={(e) => handleAlertContextMenu(e, alert)}
-                        className="flex items-center gap-3 rounded-lg border border-border/40 bg-card p-2.5 hover:border-border/70 transition-colors select-none"
+                        className="flex items-center gap-4 rounded-2xl mv-surface mv-surface-hover p-3 transition-colors select-none"
                       >
                         {imgSrc ? (
                           <div
-                            className="group relative w-24 h-16 rounded-md bg-black shrink-0 overflow-hidden cursor-pointer border border-border/40"
+                            className="group relative w-24 h-16 rounded-xl bg-input/60 shrink-0 overflow-hidden cursor-pointer"
+                            style={{ width: 108, height: 64 }}
                             onClick={() => setExpandedAlert(alert)}
                             onContextMenu={(e) => handleAlertContextMenu(e, alert)}
                             title={t('alerts.expandHint')}
@@ -8085,9 +8180,12 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                               boxes={alert.boxes}
                               objectFit="object-cover"
                             />
-                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-20">
-                              <span className="p-1.5 rounded-md bg-card/90 text-text border border-border/40">
-                                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <div
+                              className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center z-20"
+                              style={{ background: 'rgb(var(--bg-sidebar) / 0.4)' }}
+                            >
+                              <span className="p-1.5 rounded-full mv-floating-bar">
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                                   <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
                                 </svg>
                               </span>
@@ -8095,25 +8193,27 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                           </div>
                         ) : null}
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-baseline gap-2">
+                          <div className="flex items-center gap-2">
                             <p className="text-sm font-medium text-text truncate">
                               {cameraLabel}
                               {classLabel ? <span className="capitalize"> · {classLabel}</span> : null}
                             </p>
                             {confidence ? (
-                              <span className="text-xs text-text-muted shrink-0 tabular-nums">{confidence}</span>
+                              <span className="text-[11px] font-medium mv-pill text-text-muted px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                                {confidence}
+                              </span>
                             ) : null}
                           </div>
                           {secondary ? (
-                            <p className="text-xs text-text-muted truncate mt-0.5">{secondary}</p>
+                            <p className="text-xs text-text-muted truncate mt-1">{secondary}</p>
                           ) : null}
                         </div>
                         {alert.ts ? (
-                          <span className="text-xs text-text-muted shrink-0 tabular-nums">
+                          <span className="text-xs text-text-muted shrink-0 tabular-nums mr-1">
                             {formatTime(alert.ts, locale)}
                           </span>
                         ) : null}
-                        <div className="flex items-center gap-0.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
                           <button
                             onClick={(e) => {
                               e.stopPropagation()
@@ -8121,9 +8221,9 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                             }}
                             title={t('common.share')}
                             aria-label={t('common.share')}
-                            className="p-1.5 text-text-muted hover:text-text hover:bg-input rounded-md transition-colors cursor-pointer"
+                            className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text mv-pill rounded-full transition-colors cursor-pointer"
                           >
-                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                               <circle cx="18" cy="5" r="3" />
                               <circle cx="6" cy="12" r="3" />
                               <circle cx="18" cy="19" r="3" />
@@ -8137,9 +8237,9 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                               void handleDeleteAlert(alert)
                             }}
                             title={t('alerts.deleteOne')}
-                            className="p-1.5 text-text-muted hover:text-text hover:bg-input rounded-md transition-colors cursor-pointer"
+                            className="w-8 h-8 flex items-center justify-center text-text-muted hover:text-text mv-pill rounded-full transition-colors cursor-pointer"
                           >
-                            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                               <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                             </svg>
                           </button>
@@ -8147,6 +8247,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                       </div>
                     )
                   })}
+                </div>
                 <Pagination
                   page={alertsPage}
                   pageSize={ITEMS_PER_PAGE}
@@ -8202,12 +8303,12 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
               </div>
             </div>
             {snapshots.length === 0 ? (
-              <div className="rounded-lg border border-border/40 bg-card/40 px-6 py-8 text-center text-xs text-text-muted">
+              <div className="rounded-2xl mv-surface px-6 py-12 text-center text-xs text-text-muted">
                 {t('gallery.emptyHint')}
               </div>
             ) : (
               <>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 auto-rows-fr">
+                <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 auto-rows-fr">
                   {snapshots
                     .slice((galleryPage - 1) * ITEMS_PER_PAGE, galleryPage * ITEMS_PER_PAGE)
                     .map((snap: Snapshot) => (
@@ -8215,9 +8316,9 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                         key={snap.id}
                         onClick={() => setExpandedPrint(snap)}
                         onContextMenu={(e) => handleSnapshotContextMenu(e, snap)}
-                        className="group rounded-lg overflow-hidden border border-border/40 bg-card cursor-pointer hover:border-border/70 transition-colors flex flex-col h-full select-none"
+                        className="group rounded-2xl overflow-hidden mv-surface mv-surface-hover cursor-pointer transition-all flex flex-col h-full select-none"
                       >
-                        <div className="relative w-full bg-black overflow-hidden shrink-0" style={{ aspectRatio: '16 / 9' }}>
+                        <div className="relative w-full bg-input/50 overflow-hidden shrink-0" style={{ aspectRatio: '16 / 9' }}>
                           <img
                             src={
                               snap.imageDataUri ||
@@ -8225,24 +8326,27 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                             }
                             alt={snap.description || t('gallery.printAlt')}
                             loading="lazy"
-                            className="absolute inset-0 w-full h-full object-cover"
+                            className="absolute inset-0 w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                           />
-                          <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                            <span className="text-xs font-medium text-text bg-card/90 border border-border/40 px-2 py-1 rounded-md backdrop-blur-sm">
+                          <div
+                            className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"
+                            style={{ background: 'rgb(var(--bg-sidebar) / 0.35)' }}
+                          >
+                            <span className="text-xs font-medium mv-floating-bar px-3 py-1.5 rounded-full backdrop-blur-md">
                               {t('gallery.enlargePrint')}
                             </span>
                           </div>
                         </div>
-                        <figcaption className="px-3 py-2 flex items-center justify-between gap-2">
+                        <figcaption className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                           <div className="min-w-0 flex-1">
                             {snap.description ? (
-                              <p className="text-[11px] text-text truncate">{snap.description}</p>
+                              <p className="text-[11px] font-medium text-text truncate">{snap.description}</p>
                             ) : null}
                             <p className="text-[10px] text-text-muted truncate tabular-nums">
                               {formatTime(snap.ts, locale)}
                             </p>
                           </div>
-                          <div className="flex items-center gap-0.5 shrink-0">
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               onClick={(e) => {
                                 e.stopPropagation()
@@ -8250,7 +8354,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                               }}
                               title={t('common.share')}
                               aria-label={t('common.share')}
-                              className="p-1 text-text-muted hover:text-text hover:bg-input rounded-md transition-colors cursor-pointer"
+                              className="w-7 h-7 flex items-center justify-center text-text-muted hover:text-text mv-pill rounded-full transition-colors cursor-pointer"
                             >
                               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                                 <circle cx="18" cy="5" r="3" />
@@ -8266,7 +8370,7 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                                 void handleDeletePrint(snap.id)
                               }}
                               title={t('gallery.deletePrint')}
-                              className="p-1 text-text-muted hover:text-text hover:bg-input rounded-md transition-colors cursor-pointer"
+                              className="w-7 h-7 flex items-center justify-center text-text-muted hover:text-text mv-pill rounded-full transition-colors cursor-pointer"
                             >
                               <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                 <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
@@ -8290,18 +8394,18 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
 
         {/* Tab: Settings */}
         {activeTab === 'settings' ? (
-          <section className="w-full pb-12 animate-fadeIn">
-            <div className="mb-4">
-              <h2 className="text-sm font-semibold text-text">
+          <section className="max-w-2xl pb-12 animate-fadeIn space-y-5">
+            <div>
+              <h2 className="text-base font-semibold text-text tracking-tight">
                 {t('settings.title')}
               </h2>
-              <p className="text-xs text-text-muted mt-0.5">
+              <p className="text-xs text-text-muted mt-1">
                 {t('settings.subtitle')}
               </p>
             </div>
 
-            <div className="w-full rounded-lg border border-border/40 bg-card px-6 py-5">
-              <div>
+            <div className="rounded-2xl mv-surface overflow-hidden">
+              <div className="px-5 py-4" style={{ borderBottom: '1px solid rgb(var(--text-primary) / 0.06)' }}>
                 <h3 className="text-sm font-semibold text-text">
                   {t('settings.retention')}
                 </h3>
@@ -8310,35 +8414,39 @@ export default function VisionPage({ isActive: propIsActive = true }: { isActive
                 </p>
               </div>
 
-              <div className="mt-5 space-y-4">
-                <div className="flex items-center justify-between gap-6">
-                  <span className="text-xs text-text">{t('settings.daysLabel')}</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={90}
-                    value={config.retentionDays ?? 7}
-                    onChange={(e) => void saveSettings({ retentionDays: Number(e.target.value) || 7 })}
-                    className="w-24 bg-input border border-border/50 rounded-md px-2.5 py-1.5 text-sm text-right text-text focus:outline-none focus:border-text-muted/60"
-                  />
-                </div>
-                <div className="flex items-center justify-between gap-6">
-                  <span className="text-xs text-text">{t('settings.maxFilesLabel')}</span>
-                  <input
-                    type="number"
-                    min={20}
-                    max={1000}
-                    value={config.maxSnapshots ?? 200}
-                    onChange={(e) => void saveSettings({ maxSnapshots: Number(e.target.value) || 200 })}
-                    className="w-24 bg-input border border-border/50 rounded-md px-2.5 py-1.5 text-sm text-right text-text focus:outline-none focus:border-text-muted/60"
-                  />
-                </div>
+              <div className="flex items-center justify-between gap-6 px-5 py-4" style={{ borderBottom: '1px solid rgb(var(--text-primary) / 0.06)' }}>
+                <span className="text-[13px] text-text">{t('settings.daysLabel')}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={config.retentionDays ?? 7}
+                  onChange={(e) => void saveSettings({ retentionDays: Number(e.target.value) || 7 })}
+                  className="w-24 bg-input/70 rounded-xl px-3 py-2 text-sm text-right text-text tabular-nums focus:outline-none focus:ring-2 focus:ring-border transition-shadow"
+                />
               </div>
 
-              <p className="mt-5 text-[11px] text-text-muted">
-                {t('settings.localNote')}
-              </p>
+              <div className="flex items-center justify-between gap-6 px-5 py-4">
+                <span className="text-[13px] text-text">{t('settings.maxFilesLabel')}</span>
+                <input
+                  type="number"
+                  min={20}
+                  max={1000}
+                  value={config.maxSnapshots ?? 200}
+                  onChange={(e) => void saveSettings({ maxSnapshots: Number(e.target.value) || 200 })}
+                  className="w-24 bg-input/70 rounded-xl px-3 py-2 text-sm text-right text-text tabular-nums focus:outline-none focus:ring-2 focus:ring-border transition-shadow"
+                />
+              </div>
             </div>
+
+            <p className="flex items-center gap-2 text-xs text-text-muted px-1">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: 'rgb(var(--success))' }}
+                aria-hidden="true"
+              />
+              <span>{t('settings.localNote')}</span>
+            </p>
           </section>
         ) : null}
       </div>

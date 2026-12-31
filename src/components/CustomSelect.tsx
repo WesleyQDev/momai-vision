@@ -20,17 +20,21 @@ export function CustomSelect<T extends string = string>({
   onChange,
   options,
   placeholder,
+  emptyText,
   className = '',
   size = 'md',
-  direction = 'down'
+  direction = 'down',
+  disabled = false
 }: {
   value: T
   onChange: (val: T) => void
   options: CustomSelectOption<T>[]
   placeholder?: string
+  emptyText?: string
   className?: string
   size?: 'sm' | 'md'
   direction?: 'up' | 'down'
+  disabled?: boolean
 }): JSX.Element {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -90,10 +94,20 @@ export function CustomSelect<T extends string = string>({
     <div className={`relative inline-block text-left ${open ? 'z-40' : 'z-10'} ${className}`} ref={ref}>
       <button
         type="button"
-        onClick={() => (open ? close() : openWithPosition())}
-        className={`w-full flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-card text-text hover:border-border transition-colors select-none shadow-sm cursor-pointer ${
-          size === 'sm' ? 'px-3 py-2 text-xs' : 'px-3.5 py-2.5 text-xs'
-        }`}
+        disabled={disabled}
+        onClick={() => {
+          if (disabled) return
+          if (open) close()
+          else openWithPosition()
+        }}
+        style={{
+          backgroundColor: 'rgb(var(--text-primary) / 0.06)',
+          borderRadius: '10px',
+          minHeight: size === 'sm' ? '36px' : '40px'
+        }}
+        className={`w-full flex items-center justify-between gap-2 text-text transition-colors select-none ${
+          disabled ? 'opacity-70 cursor-default' : 'hover:opacity-95 cursor-pointer'
+        } ${size === 'sm' ? 'px-3 py-2 text-xs' : 'px-3.5 py-2.5 text-xs'}`}
       >
         <span className="flex items-center gap-2 truncate">
           {selectedOption?.icon}
@@ -108,15 +122,16 @@ export function CustomSelect<T extends string = string>({
                 selectedOption.badgeVariant === 'success'
                   ? {
                       backgroundColor: 'rgb(var(--success) / 0.14)',
-                      borderColor: 'rgb(var(--success) / 0.32)',
                       color: 'rgb(var(--success))'
                     }
-                  : undefined
+                  : {
+                      backgroundColor: 'rgb(var(--text-primary) / 0.08)'
+                    }
               }
-              className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium border ${
+              className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                 selectedOption.badgeVariant === 'success'
                   ? ''
-                  : 'bg-card border-border/40 text-text-muted'
+                  : 'text-text-muted'
               }`}
             >
               {selectedOption.badge}
@@ -145,10 +160,17 @@ export function CustomSelect<T extends string = string>({
             width: pos.width,
             maxHeight: pos.maxH,
             zIndex: 110,
+            borderRadius: '12px',
+            boxShadow: '0 14px 36px rgb(0 0 0 / 0.32), inset 0 1px 0 rgb(var(--text-primary) / 0.06)',
             backdropFilter: 'blur(12px)'
           }}
-          className="fixed z-[100] rounded-lg border border-border bg-card shadow-2xl overflow-y-auto py-1"
+          className="fixed z-[100] bg-card overflow-y-auto py-1"
         >
+          {options.length === 0 && emptyText ? (
+            <div className="px-3 py-2 text-xs text-text-muted">
+              {emptyText}
+            </div>
+          ) : null}
           {options.map((opt) => {
             const isSelected = opt.value === value
             const isDisabled = !!opt.disabled
@@ -188,15 +210,16 @@ export function CustomSelect<T extends string = string>({
                         opt.badgeVariant === 'success'
                           ? {
                               backgroundColor: 'rgb(var(--success) / 0.14)',
-                              borderColor: 'rgb(var(--success) / 0.32)',
                               color: 'rgb(var(--success))'
                             }
-                          : undefined
+                          : {
+                              backgroundColor: 'rgb(var(--text-primary) / 0.08)'
+                            }
                       }
-                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium border ${
+                      className={`text-[10px] px-1.5 py-0.5 rounded-full font-medium ${
                         opt.badgeVariant === 'success'
                           ? ''
-                          : 'bg-input border-border/40 text-text-muted'
+                          : 'text-text-muted'
                       }`}
                     >
                       {opt.badge}
