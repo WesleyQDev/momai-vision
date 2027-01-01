@@ -275,12 +275,10 @@ export function buildRtspFfmpegArgs(
     args.push('-reorder_queue_size', '0')
   }
 
-  // Standby only keeps the preview cache warm with no viewer and no active
-  // monitor: decoding keyframes only cuts H.265/H.264 decode work by ~5x.
-  if (profile === 'standby') {
-    args.push('-skip_frame', 'nokey')
-  }
-
+  // Keep standby decoding all frames into the fps=1 filter instead of using
+  // `-skip_frame nokey`: several H.265/UDP cameras stall past the first-frame
+  // watchdog or emit "Invalid data found when processing input" when non-key
+  // frames are skipped before `-i`.
   const scaleFilter = `scale=w='min(${previewWidth},iw)':h=-2`
   const vfFilter =
     profile === 'monitor'

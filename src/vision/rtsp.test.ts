@@ -136,8 +136,9 @@ describe('rtsp connection policy', () => {
     expect(standbyArgs[standbyArgs.indexOf('-vf') + 1]).toBe(
       `fps=${RTSP_STANDBY_FPS},scale=w='min(1280,iw)':h=-2`
     )
-    expect(standbyArgs[standbyArgs.indexOf('-skip_frame') + 1]).toBe('nokey')
-    expect(standbyArgs.indexOf('-skip_frame')).toBeLessThan(standbyArgs.indexOf('-i'))
+    // Standby must not pass -skip_frame nokey because H.265/UDP cameras stall
+    // before the first frame or report "Invalid data found when processing input".
+    expect(standbyArgs).not.toContain('-skip_frame')
   })
 
   it('resolves stream profile from economyMode, subscribers and active monitor state', () => {

@@ -920,11 +920,12 @@ const PUMP_INTERVAL_MS = 1000
 //
 // O stream é "multipart/x-mixed-replace; boundary=frame": cada parte vem como
 // "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: N\r\n\r\n<bytes>\r\n".
-function createMjpegReader(
+export function createMjpegReader(
   url: string,
   handlers: {
-    // `frame` são os BYTES do JPEG (subarray view, ZERO cópia). O consumidor
-    // decodifica direto com createImageBitmap(frame) — sem Blob intermediário.
+    // `frame` is the raw JPEG bytes (subarray view). Callers wrap it in a
+    // `Blob` before passing it to `createImageBitmap` so WebView2/Chromium
+    // decodes via the bitmap path instead of falling back to `Image`.
     onFrame: (frame: Uint8Array) => void
     onError: (err: unknown) => void
     onKbs?: (kbs: number) => void
@@ -956,9 +957,10 @@ function createMjpegReader(
         }
       }, 1500)
 
+      let onAbort: (() => void) | null = null
       try {
         sessionAc = new AbortController()
-        const onAbort = () => sessionAc?.abort()
+        onAbort = () => sessionAc?.abort()
         signal.addEventListener('abort', onAbort, { once: true })
 
         const res = await fetch(url, { signal: sessionAc.signal, headers: { Accept: 'image/jpeg' } })
@@ -1023,6 +1025,8 @@ function createMjpegReader(
           lastEmit = now
           const frame = latestFrame
           latestFrame = null
+          hasFirstFrame = true
+          lastFrameTs = now
           handlers.onFrame(frame)
         }
 
@@ -1032,7 +1036,9 @@ function createMjpegReader(
         while (!signal.aborted) {
           const { done, value } = await reader.read()
           if (done || signal.aborted) break
-          hasFirstFrame = true
+          // Refresh the watchdog while bytes arrive so slow multi-chunk JPEGs
+          // don't abort prematurely, but keep hasFirstFrame false until a
+          // complete JPEG frame is actually emitted.
           lastFrameTs = Date.now()
           if (value) {
             bytesReceived += value.byteLength
@@ -1063,6 +1069,9 @@ function createMjpegReader(
       } finally {
         sessionActive = false
         clearInterval(watchdogTimer)
+        if (onAbort) {
+          signal.removeEventListener('abort', onAbort)
+        }
       }
 
       if (signal.aborted) break
@@ -2662,12 +2671,13 @@ export const CameraCard = memo(function CameraCard({
       try {
         if (typeof createImageBitmap === 'function') {
           const dims = jpegDims(frame)
+          const blob = new Blob([frame as BlobPart], { type: 'image/jpeg' })
           if (dims && dims.w > 1280) {
             let scale = 0.5
             while (dims.w * scale > 1280) scale *= 0.5
             const rw = Math.max(1, Math.round(dims.w * scale))
             const rh = Math.max(1, Math.round(dims.h * scale))
-            const bitmap = await createImageBitmap(frame as unknown as ImageBitmapSource, {
+            const bitmap = await createImageBitmap(blob, {
               resizeWidth: rw,
               resizeHeight: rh
             })
@@ -2679,7 +2689,7 @@ export const CameraCard = memo(function CameraCard({
             bitmap.close()
             return
           }
-          const bitmap = await createImageBitmap(frame as unknown as ImageBitmapSource)
+          const bitmap = await createImageBitmap(blob)
           if (cancelled) {
             bitmap.close()
             return
@@ -4185,7 +4195,8 @@ function ExpandedCameraModal({
       if (cancelled) return
       try {
         if (typeof createImageBitmap === 'function') {
-          const bitmap = await createImageBitmap(frame as unknown as ImageBitmapSource)
+          const blob = new Blob([frame as BlobPart], { type: 'image/jpeg' })
+          const bitmap = await createImageBitmap(blob)
           if (cancelled) {
             bitmap.close()
             return
@@ -4235,7 +4246,7 @@ function ExpandedCameraModal({
         drawNext(frame)
       },
       onError: () => {
-        // Silent reconnect in background without intrusive overlay
+        // Worker retries silently in the background; inline reader surfaces concrete errors.
       },
       onFps: () => { },
       onKbs: (measuredKbs) => {
@@ -4257,8 +4268,12 @@ function ExpandedCameraModal({
               lastFrameRef.current = frame
               drawNext(frame)
             },
-            onError: () => {
-              // Silent reconnect in background without intrusive overlay
+            onError: (err) => {
+              if (cancelled) return
+              const msg = err instanceof Error ? err.message : String(err || '')
+              if (!msg) return
+              errorRef.current = msg
+              setError(msg)
             },
             onKbs: (measuredKbs) => {
               if (!cancelled) setKbs(measuredKbs)
@@ -4290,8 +4305,12 @@ function ExpandedCameraModal({
           lastFrameRef.current = frame
           drawNext(frame)
         },
-        onError: () => {
-          // Silent reconnect in background without intrusive overlay
+        onError: (err) => {
+          if (cancelled) return
+          const msg = err instanceof Error ? err.message : String(err || '')
+          if (!msg) return
+          errorRef.current = msg
+          setError(msg)
         },
         onKbs: (measuredKbs) => {
           if (!cancelled) setKbs(measuredKbs)

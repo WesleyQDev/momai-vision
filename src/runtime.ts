@@ -45,6 +45,7 @@ import {
   RTSP_MID_STREAM_CHECK_MS,
   RTSP_MID_STREAM_STALL_MS,
   RTSP_PREFERRED_TRANSPORT_DEFAULT,
+  RTSP_PROFILE_SWITCH_DELAY_MS,
   buildRtspFfmpegArgs,
   createRtspDecoderLogThrottle,
   decideRtspProfileTransition,
@@ -1461,7 +1462,10 @@ async function startRtspStream(camera: CameraEntry): Promise<void> {
       const activeSession = rtspSessions.get(camera.id)
       const waitExit = activeSession ? stopRtsp(camera.id) : waitForRtspExit(camera.id)
       void waitExit
-        .then(() => {
+        .then(async () => {
+          if (seq !== switchSeq) return
+          if (entry.controller.signal.aborted || entry.profile !== nextProfile) return
+          await new Promise((r) => setTimeout(r, RTSP_PROFILE_SWITCH_DELAY_MS))
           if (seq !== switchSeq) return
           if (entry.controller.signal.aborted || entry.profile !== nextProfile) return
           return trySpawn(resolveInitialTransport(camera.transport))
