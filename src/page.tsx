@@ -2557,12 +2557,14 @@ export const CameraCard = memo(function CameraCard({
       const h = pendingH
       pendingBitmap = null
 
-      if (frameCanvas.width !== bmp.width) frameCanvas.width = bmp.width
-      if (frameCanvas.height !== bmp.height) frameCanvas.height = bmp.height
-      ctx.drawImage(bmp, 0, 0)
-
-      if ('close' in bmp && typeof (bmp as ImageBitmap).close === 'function') {
-        (bmp as ImageBitmap).close()
+      try {
+        if (frameCanvas.width !== bmp.width) frameCanvas.width = bmp.width
+        if (frameCanvas.height !== bmp.height) frameCanvas.height = bmp.height
+        ctx.drawImage(bmp, 0, 0)
+      } finally {
+        if ('close' in bmp && typeof (bmp as ImageBitmap).close === 'function') {
+          (bmp as ImageBitmap).close()
+        }
       }
 
       frameDimsRef.current = {
@@ -2686,7 +2688,6 @@ export const CameraCard = memo(function CameraCard({
               return
             }
             drawToCanvas(bitmap, dims.w, dims.h)
-            bitmap.close()
             return
           }
           const bitmap = await createImageBitmap(blob)
@@ -2695,7 +2696,6 @@ export const CameraCard = memo(function CameraCard({
             return
           }
           drawToCanvas(bitmap, dims?.w || 0, dims?.h || 0)
-          bitmap.close()
           return
         }
       } catch {
