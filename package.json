@@ -1,6 +1,6 @@
 {
   "name": "momai-vision",
-  "version": "1.17.5",
+  "version": "1.17.6",
   "private": true,
   "description": "MomAI Vision — olhos para a MomAI: snapshots de câmeras, monitoramento e alertas",
   "type": "module",
